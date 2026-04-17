@@ -26,7 +26,6 @@ thresholds:
   microsleep_duration_s: 3.0
   fatigue_blink_rate: 25
   distraction_duration_s: 2.0
-  gaze_yaw_limit_deg: 30.0
   head_yaw_limit_deg: 30.0
   head_pitch_limit_deg: 25.0
 
@@ -34,6 +33,11 @@ attention:
   ear_weight: 0.35
   gaze_weight: 0.35
   head_pose_weight: 0.30
+
+occlusion:
+  window_size: 15
+  occluded_threshold: 0.80
+  clear_threshold: 0.80
 
 recognition:
   confidence_match: 0.90

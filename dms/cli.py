@@ -215,18 +215,23 @@ def _run_view_state(
 
     _setup_camera(source, video_path)
 
+    from dms.alerts import AlertEngine
+    from dms.config import get_settings
     from dms.estimator import (
         DriverState,
         EarEstimator,
         FrameTelemetry,
         GazeEstimator,
         HeadPoseEstimator,
+        OcclusionDetector,
         compute_attention,
     )
+    from dms.fatigue import FatigueStateMachine
     from dms.hal import get_platform
     from dms.perception import FaceMeshPipeline
 
-    camera = get_platform().camera
+    platform = get_platform()
+    camera = platform.camera
 
     if not camera.is_opened():
         print(f"Error: Could not open camera (source={source})", file=sys.stderr)
@@ -240,8 +245,20 @@ def _run_view_state(
     ear_est = EarEstimator()
     gaze_est = GazeEstimator()
     head_est = HeadPoseEstimator()
+    cfg_occ = get_settings().occlusion
+    occlusion_det = OcclusionDetector(
+        window_size=cfg_occ.window_size,
+        occluded_threshold=cfg_occ.occluded_threshold,
+        clear_threshold=cfg_occ.clear_threshold,
+    )
+    fatigue_sm = FatigueStateMachine()
+    alert_engine = AlertEngine(
+        sound_player=platform.sound,
+        sound_enabled=get_settings().sound.enabled,
+    )
 
-    frame_count = 0
+    total_frames = 0
+    fps_frame_count = 0
     fps_start = time.monotonic()
     fps_display = 0.0
     pipeline_start = time.monotonic()
@@ -255,12 +272,13 @@ def _run_view_state(
             frame = camera.read()
             if frame is None:
                 if source == "video":
-                    print(f"Video ended after {frame_count} frames.", file=sys.stderr)
+                    print(f"Video ended after {total_frames} frames.", file=sys.stderr)
                 else:
                     print("Error: No frame received.", file=sys.stderr)
                 break
 
-            frame_count += 1
+            total_frames += 1
+            fps_frame_count += 1
             h, w = frame.shape[:2]
 
             # Process the ORIGINAL frame (AI needs correct geometry)
@@ -277,8 +295,8 @@ def _run_view_state(
             # FPS
             elapsed = time.monotonic() - fps_start
             if elapsed >= 1.0:
-                fps_display = frame_count / elapsed
-                frame_count = 0
+                fps_display = fps_frame_count / elapsed
+                fps_frame_count = 0
                 fps_start = time.monotonic()
 
             driver = result.driver
@@ -290,6 +308,14 @@ def _run_view_state(
                 gaze = gaze_est.update(driver)
                 head = head_est.update(driver, w, h)
 
+                occluded = occlusion_det.update(driver)
+                if occluded:
+                    ear = None
+                    gaze = None
+                    # Reset EAR buffer so stale noisy values don't pollute
+                    # readings when sunglasses are removed
+                    ear_est.reset()
+
                 state = DriverState(ear=ear, gaze=gaze, head_pose=head)
                 attn = compute_attention(state)
                 driver_state = state.model_copy(update={"attention": attn})
@@ -297,18 +323,41 @@ def _run_view_state(
                 if show_landmarks:
                     _draw_landmarks(frame, driver, w, h, cv2, mirror=mirror)
 
-            # Telemetry JSON to stdout
+            # Run fatigue state machine and alert engine
             timestamp_ms = int((time.monotonic() - pipeline_start) * 1000)
+            timestamp_s = timestamp_ms / 1000.0
+            safety_state_str: str | None = None
+            safety_event_dict: dict | None = None
+
+            if driver_state is not None:
+                event = fatigue_sm.update(driver_state, timestamp_s)
+                safety_state_str = fatigue_sm.current_state.value
+                alert_engine.process(event, fatigue_sm.current_state, timestamp_s)
+                if event is not None:
+                    safety_event_dict = event.model_dump()
+            else:
+                # No face → reset timers to prevent false alerts on reappearance
+                fatigue_sm.reset()
+
+            # Telemetry JSON to stdout
+            is_occluded = occlusion_det.is_occluded if driver else False
             telemetry = FrameTelemetry(
                 frame_seq=result.frame_seq,
                 timestamp_ms=timestamp_ms,
                 face_detected=face_detected,
                 driver_state=driver_state,
+                occlusion_detected=is_occluded,
+                safety_state=safety_state_str,
+                safety_event=safety_event_dict,
             )
             print(telemetry.model_dump_json())
 
             # Draw overlay
-            _draw_state_overlay(frame, driver_state, face_detected, fps_display, cv2)
+            _draw_state_overlay(
+                frame, driver_state, face_detected, fps_display, cv2,
+                safety_state=safety_state_str,
+                occlusion_detected=is_occluded,
+            )
 
             # Record frame (with overlay)
             if writer is not None:
@@ -329,6 +378,8 @@ def _run_view_state(
 
 def _draw_state_overlay(  # noqa: ANN001
     frame, driver_state, face_detected, fps, cv2_mod,
+    safety_state: str | None = None,
+    occlusion_detected: bool = False,
 ) -> None:
     """Draw human-readable state labels on the frame."""
     from dms.config import get_settings
@@ -364,8 +415,18 @@ def _draw_state_overlay(  # noqa: ANN001
     ds = driver_state
     cfg = get_settings().thresholds
 
-    # --- Eyes ---
-    if ds.ear:
+    # --- Occlusion warning / Eyes ---
+    amber = (0, 200, 255)
+    if occlusion_detected:
+        cv2_mod.putText(
+            frame, "SUNGLASSES DETECTED", (x, y), font, small, amber, thick,
+        )
+        y += line_h
+        cv2_mod.putText(
+            frame, "Eye tracking disabled - head pose only", (x, y),
+            font, 0.4, amber, 1,
+        )
+    elif ds.ear:
         val = ds.ear.filtered
         if val >= cfg.ear_open:
             label, color = "EYES OPEN", green
@@ -433,6 +494,20 @@ def _draw_state_overlay(  # noqa: ANN001
         )
     else:
         cv2_mod.putText(frame, "Attention: --", (x, y), font, 0.7, gray, thick)
+
+    # --- Safety Alert ---
+    if safety_state and safety_state != "normal":
+        y += line_h + 8
+        alert_colors = {
+            "drowsy": yellow,
+            "microsleep": red,
+            "distracted": orange,
+            "fatigued": yellow,
+        }
+        ac = alert_colors.get(safety_state, white)
+        cv2_mod.putText(
+            frame, f"ALERT: {safety_state.upper()}", (x, y), font, 0.9, ac, 3,
+        )
 
     # --- FPS ---
     y += line_h + 4

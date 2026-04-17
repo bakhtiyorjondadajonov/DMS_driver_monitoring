@@ -38,7 +38,6 @@ class ThresholdConfig(BaseModel):
     microsleep_duration_s: float = 3.0
     fatigue_blink_rate: int = 25
     distraction_duration_s: float = 2.0
-    gaze_yaw_limit_deg: float = 30.0
     head_yaw_limit_deg: float = 30.0
     head_pitch_limit_deg: float = 25.0
 
@@ -73,6 +72,12 @@ class AttentionConfig(BaseModel):
     head_pose_weight: float = 0.30
 
 
+class OcclusionConfig(BaseModel):
+    window_size: int = 15
+    occluded_threshold: float = 0.80
+    clear_threshold: float = 0.80
+
+
 class LoggingConfig(BaseModel):
     level: str = "INFO"
 
@@ -89,6 +94,7 @@ class DMSSettings(BaseSettings):
     thresholds: ThresholdConfig = ThresholdConfig()
     recognition: RecognitionConfig = RecognitionConfig()
     attention: AttentionConfig = AttentionConfig()
+    occlusion: OcclusionConfig = OcclusionConfig()
     analytics: AnalyticsConfig = AnalyticsConfig()
     network: NetworkConfig = NetworkConfig()
     logging: LoggingConfig = LoggingConfig()

@@ -84,7 +84,9 @@ class FrameTelemetry(BaseModel):
     face_detected: bool
     driver_state: DriverState | None = None
 
-    # Phase 1.4 placeholders
+    occlusion_detected: bool = False
+
+    # Phase 1.4 — safety state
     safety_state: str | None = None
     safety_event: dict | None = None
 

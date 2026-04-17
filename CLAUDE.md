@@ -50,7 +50,7 @@ make fmt       # Auto-format code
 | 1.1 | COMPLETE | Project scaffolding and HAL skeleton |
 | 1.2 | COMPLETE | Perception module (MediaPipe Face Mesh + Iris) |
 | 1.3 | COMPLETE | State estimator (EAR, gaze, head pose, attention) |
-| 1.4 | NOT STARTED | Drowsiness and fatigue detection (state machine + alerts) |
+| 1.4 | COMPLETE | Drowsiness and fatigue detection (state machine + alerts) |
 | 1.5 | NOT STARTED | Behavior analytics (ring buffer, aggregator, rules) |
 | 1.6 | NOT STARTED | Identity, liveness, authorization (2 weeks) |
 | RG1 | NOT STARTED | Review Gate 1 — verify AI end-to-end on test clips |

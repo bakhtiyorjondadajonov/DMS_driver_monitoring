@@ -73,6 +73,9 @@ class HeadPoseEstimator:
             return None
 
         mat = np.array(face.transformation_matrix)
+        if mat.shape != (4, 4):
+            return None
+
         rmat = mat[:3, :3]
 
         yaw, pitch, roll = _rotation_matrix_to_euler(rmat)

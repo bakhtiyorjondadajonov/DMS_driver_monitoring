@@ -47,8 +47,6 @@ thresholds:
   fatigue_blink_rate: 25
   # Seconds of off-center gaze before triggering "distraction"
   distraction_duration_s: 2.0
-  # Head yaw angle (degrees) beyond which gaze is "off-center"
-  gaze_yaw_limit_deg: 30.0
   # Head yaw limit for attention scoring (degrees)
   head_yaw_limit_deg: 30.0
   # Head pitch limit for attention scoring (degrees)
@@ -59,6 +57,14 @@ attention:
   ear_weight: 0.35
   gaze_weight: 0.35
   head_pose_weight: 0.30
+
+occlusion:
+  # Frames in rolling window for occlusion detection (0.5s at 30fps)
+  window_size: 15
+  # Fraction of iris-absent frames to trigger occlusion
+  occluded_threshold: 0.80
+  # Fraction of iris-present frames to clear occlusion
+  clear_threshold: 0.80
 
 recognition:
   # Cosine similarity >= this = confirmed match

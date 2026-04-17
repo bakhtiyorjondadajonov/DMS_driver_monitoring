@@ -4,6 +4,7 @@ from dms.estimator.attention import compute_attention
 from dms.estimator.ear import EarEstimator
 from dms.estimator.gaze import GazeEstimator
 from dms.estimator.head_pose import HeadPoseEstimator
+from dms.estimator.occlusion import OcclusionDetector
 from dms.estimator.schemas import (
     AttentionResult,
     DriverState,
@@ -25,5 +26,6 @@ __all__ = [
     "GazeResult",
     "HeadPoseEstimator",
     "HeadPoseResult",
+    "OcclusionDetector",
     "compute_attention",
 ]
