@@ -1,0 +1,53 @@
+# DMS Configuration
+# See config.example.yaml for documentation of each parameter.
+
+platform: desktop
+
+camera:
+  device_index: 0
+  width: 640
+  height: 480
+  fps: 30
+
+perception:
+  max_faces: 2
+  min_detection_confidence: 0.5
+  min_tracking_confidence: 0.5
+  enable_passenger_tracking: true
+
+sound:
+  enabled: true
+  volume: 0.8
+
+thresholds:
+  ear_open: 0.25
+  ear_closed: 0.20
+  drowsy_duration_s: 1.5
+  microsleep_duration_s: 3.0
+  fatigue_blink_rate: 25
+  distraction_duration_s: 2.0
+  gaze_yaw_limit_deg: 30.0
+  head_yaw_limit_deg: 30.0
+  head_pitch_limit_deg: 25.0
+
+attention:
+  ear_weight: 0.35
+  gaze_weight: 0.35
+  head_pose_weight: 0.30
+
+recognition:
+  confidence_match: 0.90
+  confidence_pending: 0.70
+  debounce_duration_s: 5.0
+
+analytics:
+  rules_enabled: true
+  break_suggestion_after_minutes: 120
+  retention_days: 30
+
+network:
+  api_port: 8000
+  ws_downsample_hz: 10
+
+logging:
+  level: INFO

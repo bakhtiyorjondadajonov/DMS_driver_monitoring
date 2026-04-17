@@ -1,0 +1,15 @@
+repos:
+  - repo: https://github.com/astral-sh/ruff-pre-commit
+    rev: v0.4.0
+    hooks:
+      - id: ruff
+        args: [--fix]
+      - id: ruff-format
+  - repo: local
+    hooks:
+      - id: hal-lint
+        name: HAL isolation lint
+        entry: python scripts/hal_lint.py
+        language: python
+        pass_filenames: false
+        always_run: true

@@ -1,0 +1,87 @@
+# ===========================================================================
+# DMS Configuration — Example with Documentation
+# ===========================================================================
+# Copy this file to config.yaml and adjust as needed.
+# All values shown are the defaults.
+
+# Platform selection: desktop | pi4 | jetson | file
+# Can be overridden by DMS_PLATFORM environment variable.
+# "file" mode reads from CAMERA_SOURCE env var path (for testing).
+platform: desktop
+
+camera:
+  # Camera device index (0 = default webcam)
+  device_index: 0
+  # Capture resolution
+  width: 640
+  height: 480
+  # Target frames per second
+  fps: 30
+
+perception:
+  # Maximum number of faces to detect per frame (1 or 2)
+  max_faces: 2
+  # MediaPipe face detection confidence threshold (0.0 to 1.0)
+  min_detection_confidence: 0.5
+  # MediaPipe face tracking confidence threshold (0.0 to 1.0)
+  min_tracking_confidence: 0.5
+  # Track and label passenger face (set false to only track driver)
+  enable_passenger_tracking: true
+
+sound:
+  # Enable/disable audio alerts
+  enabled: true
+  # Volume level (0.0 to 1.0)
+  volume: 0.8
+
+thresholds:
+  # Eye Aspect Ratio when eyes are open (typical range 0.25-0.35)
+  ear_open: 0.25
+  # Eye Aspect Ratio threshold for "closed" (below this = eyes closed)
+  ear_closed: 0.20
+  # Seconds of closed eyes before triggering "drowsy" alert
+  drowsy_duration_s: 1.5
+  # Seconds of closed eyes before triggering "microsleep" alert
+  microsleep_duration_s: 3.0
+  # Blinks per minute sustained for 1 minute to trigger "fatigue"
+  fatigue_blink_rate: 25
+  # Seconds of off-center gaze before triggering "distraction"
+  distraction_duration_s: 2.0
+  # Head yaw angle (degrees) beyond which gaze is "off-center"
+  gaze_yaw_limit_deg: 30.0
+  # Head yaw limit for attention scoring (degrees)
+  head_yaw_limit_deg: 30.0
+  # Head pitch limit for attention scoring (degrees)
+  head_pitch_limit_deg: 25.0
+
+attention:
+  # Weights for composite attention score (should sum to 1.0)
+  ear_weight: 0.35
+  gaze_weight: 0.35
+  head_pose_weight: 0.30
+
+recognition:
+  # Cosine similarity >= this = confirmed match
+  confidence_match: 0.90
+  # Cosine similarity in [pending, match) = pending review
+  confidence_pending: 0.70
+  # Seconds of consistent identity before committing recognition
+  debounce_duration_s: 5.0
+
+analytics:
+  # Enable/disable rule-based suggestions
+  rules_enabled: true
+  # Minutes of continuous driving before suggesting a break
+  break_suggestion_after_minutes: 120
+  # Days to retain evidence clips before auto-cleanup
+  retention_days: 30
+
+network:
+  # Port for the FastAPI backend
+  api_port: 8000
+  # WebSocket telemetry downsample rate (Hz)
+  ws_downsample_hz: 10
+
+logging:
+  # Log level: DEBUG | INFO | WARNING | ERROR
+  level: INFO

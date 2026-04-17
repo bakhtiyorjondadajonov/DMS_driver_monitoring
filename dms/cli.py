@@ -1,0 +1,440 @@
+"""Command-line interface for DMS."""
+
+import argparse
+import sys
+
+
+def _setup_camera(source: str, video_path: str | None = None) -> None:
+    """Set environment variables for camera source and reset config."""
+    import os
+
+    from dms.config import reset_settings
+
+    if source == "video":
+        if not video_path:
+            print("Error: --video requires a file path. Example:")
+            print("  python -m dms test --video tests/fixtures/alert_driving.mp4")
+            sys.exit(1)
+        os.environ["DMS_PLATFORM"] = "file"
+        os.environ["CAMERA_SOURCE"] = video_path
+    else:
+        os.environ["DMS_PLATFORM"] = "desktop"
+
+    reset_settings()
+
+
+def _run_camera_test(source: str, video_path: str | None = None) -> None:
+    """Run a visual camera test with OpenCV window."""
+    import cv2
+
+    _setup_camera(source, video_path)
+
+    from dms.hal import get_platform
+
+    platform = get_platform()
+    camera = platform.camera
+
+    if not camera.is_opened():
+        print(f"Error: Could not open camera (source={source})")
+        sys.exit(1)
+
+    mode_label = "LIVE (webcam)" if source == "live" else f"VIDEO ({video_path})"
+    print(f"Camera test: {mode_label}")
+    print("Press 'q' to quit, 's' to take a screenshot")
+
+    frame_count = 0
+    with camera:
+        while True:
+            frame = camera.read()
+            if frame is None:
+                if source == "video":
+                    print(f"Video ended after {frame_count} frames.")
+                else:
+                    print("Error: No frame received from camera.")
+                break
+
+            frame_count += 1
+            h, w = frame.shape[:2]
+            cv2.putText(
+                frame,
+                f"{mode_label} | {w}x{h} | Frame {frame_count}",
+                (10, 30),
+                cv2.FONT_HERSHEY_SIMPLEX,
+                0.7,
+                (0, 255, 0),
+                2,
+            )
+            cv2.putText(
+                frame,
+                "Press 'q' to quit | 's' to screenshot",
+                (10, h - 15),
+                cv2.FONT_HERSHEY_SIMPLEX,
+                0.5,
+                (200, 200, 200),
+                1,
+            )
+            cv2.imshow("DMS Camera Test", frame)
+
+            key = cv2.waitKey(1) & 0xFF
+            if key == ord("q"):
+                break
+            if key == ord("s"):
+                filename = f"screenshot_{frame_count}.png"
+                cv2.imwrite(filename, frame)
+                print(f"Screenshot saved: {filename}")
+
+    cv2.destroyAllWindows()
+    print(f"Test complete. Total frames: {frame_count}")
+
+
+def _draw_landmarks(frame, face, w, h, cv2_mod) -> None:  # noqa: ANN001
+    """Draw face and iris landmarks on frame."""
+    from dms.perception import FaceRole
+
+    for lm in face.landmarks[:468]:
+        cv2_mod.circle(frame, (int(lm.x * w), int(lm.y * h)), 1, (0, 255, 0), -1)
+
+    if face.has_iris:
+        for lm in face.landmarks[468:478]:
+            cv2_mod.circle(frame, (int(lm.x * w), int(lm.y * h)), 2, (0, 0, 255), -1)
+
+    role_color = (0, 255, 0) if face.role == FaceRole.DRIVER else (255, 165, 0)
+    top_y = min(lm.y for lm in face.landmarks)
+    label_x = int(face.bbox_center_x * w) - 30
+    label_y = max(20, int(top_y * h) - 60)
+    cv2_mod.putText(
+        frame, face.role.value.upper(), (label_x, label_y),
+        cv2_mod.FONT_HERSHEY_SIMPLEX, 0.7, role_color, 2,
+    )
+
+
+def _run_view_landmarks(source: str, video_path: str | None = None) -> None:
+    """Run the landmark debug viewer with OpenCV window."""
+    import time
+
+    import cv2
+
+    _setup_camera(source, video_path)
+
+    from dms.hal import get_platform
+    from dms.perception import FaceMeshPipeline
+
+    platform = get_platform()
+    camera = platform.camera
+
+    if not camera.is_opened():
+        print(f"Error: Could not open camera (source={source})")
+        sys.exit(1)
+
+    mode_label = "LIVE" if source == "live" else f"VIDEO ({video_path})"
+    print(f"Landmark viewer: {mode_label}")
+    print("Press 'q' to quit")
+
+    pipeline = FaceMeshPipeline()
+    frame_count = 0
+    fps_start = time.monotonic()
+    fps_display = 0.0
+
+    with camera, pipeline:
+        while True:
+            frame = camera.read()
+            if frame is None:
+                if source == "video":
+                    print(f"Video ended after {frame_count} frames.")
+                else:
+                    print("Error: No frame received from camera.")
+                break
+
+            frame_count += 1
+            result = pipeline.process(frame)
+
+            elapsed = time.monotonic() - fps_start
+            if elapsed >= 1.0:
+                fps_display = frame_count / elapsed
+                frame_count = 0
+                fps_start = time.monotonic()
+
+            h, w = frame.shape[:2]
+
+            for face in result.faces:
+                if face.face_detected:
+                    _draw_landmarks(frame, face, w, h, cv2)
+
+            if not result.faces:
+                status = "face_detected: false"
+                status_color = (0, 0, 255)
+            else:
+                roles = ", ".join(f.role.value for f in result.faces)
+                status = f"faces: {len(result.faces)} ({roles})"
+                status_color = (0, 255, 0)
+
+            cv2.putText(
+                frame,
+                f"{mode_label} | FPS: {fps_display:.1f} | {status}",
+                (10, 30),
+                cv2.FONT_HERSHEY_SIMPLEX,
+                0.6,
+                status_color,
+                2,
+            )
+            cv2.putText(
+                frame, "Press 'q' to quit", (10, h - 15),
+                cv2.FONT_HERSHEY_SIMPLEX, 0.5, (200, 200, 200), 1,
+            )
+            cv2.imshow("DMS Landmark Viewer", frame)
+
+            if cv2.waitKey(1) & 0xFF == ord("q"):
+                break
+
+    cv2.destroyAllWindows()
+    print("Viewer closed.")
+
+
+def _run_view_state(
+    source: str,
+    video_path: str | None = None,
+    *,
+    show_landmarks: bool = False,
+) -> None:
+    """Run the state estimation debug viewer."""
+    import time
+
+    import cv2
+
+    _setup_camera(source, video_path)
+
+    from dms.estimator import (
+        DriverState,
+        EarEstimator,
+        FrameTelemetry,
+        GazeEstimator,
+        HeadPoseEstimator,
+        compute_attention,
+    )
+    from dms.hal import get_platform
+    from dms.perception import FaceMeshPipeline
+
+    platform = get_platform()
+    camera = platform.camera
+
+    if not camera.is_opened():
+        print(f"Error: Could not open camera (source={source})", file=sys.stderr)
+        sys.exit(1)
+
+    mode_label = "LIVE" if source == "live" else f"VIDEO ({video_path})"
+    print(f"State viewer: {mode_label}", file=sys.stderr)
+    print("Press 'q' to quit", file=sys.stderr)
+
+    pipeline = FaceMeshPipeline()
+    ear_est = EarEstimator()
+    gaze_est = GazeEstimator()
+    head_est = HeadPoseEstimator()
+
+    frame_count = 0
+    fps_start = time.monotonic()
+    fps_display = 0.0
+    pipeline_start = time.monotonic()
+
+    with camera, pipeline:
+        while True:
+            frame = camera.read()
+            if frame is None:
+                if source == "video":
+                    print(f"Video ended after {frame_count} frames.", file=sys.stderr)
+                else:
+                    print("Error: No frame received.", file=sys.stderr)
+                break
+
+            frame_count += 1
+            h, w = frame.shape[:2]
+            result = pipeline.process(frame)
+
+            # FPS
+            elapsed = time.monotonic() - fps_start
+            if elapsed >= 1.0:
+                fps_display = frame_count / elapsed
+                frame_count = 0
+                fps_start = time.monotonic()
+
+            driver = result.driver
+            driver_state = None
+            face_detected = driver is not None
+
+            if driver:
+                ear = ear_est.update(driver)
+                gaze = gaze_est.update(driver)
+                head = head_est.update(driver, w, h)
+
+                state = DriverState(ear=ear, gaze=gaze, head_pose=head)
+                attn = compute_attention(state)
+                driver_state = state.model_copy(update={"attention": attn})
+
+                if show_landmarks:
+                    _draw_landmarks(frame, driver, w, h, cv2)
+
+            # Build and print telemetry JSON to stdout
+            timestamp_ms = int((time.monotonic() - pipeline_start) * 1000)
+            telemetry = FrameTelemetry(
+                frame_seq=result.frame_seq,
+                timestamp_ms=timestamp_ms,
+                face_detected=face_detected,
+                driver_state=driver_state,
+            )
+            print(telemetry.model_dump_json())
+
+            # Draw state overlay on right side of frame
+            _draw_state_overlay(frame, driver_state, face_detected, fps_display, mode_label, cv2)
+
+            cv2.imshow("DMS State Viewer", frame)
+
+            if cv2.waitKey(1) & 0xFF == ord("q"):
+                break
+
+    cv2.destroyAllWindows()
+    print("Viewer closed.", file=sys.stderr)
+
+
+def _draw_state_overlay(  # noqa: ANN001
+    frame, driver_state, face_detected, fps, mode_label, cv2_mod
+) -> None:
+    """Draw state estimation values on the frame."""
+    h, w = frame.shape[:2]
+    x = 10
+    y_start = 30
+    line_h = 28
+    font = cv2_mod.FONT_HERSHEY_SIMPLEX
+    scale = 0.55
+    thick = 2
+
+    # Status bar
+    if not face_detected:
+        cv2_mod.putText(
+            frame, f"{mode_label} | FPS: {fps:.1f} | face_detected: false",
+            (x, y_start), font, scale, (0, 0, 255), thick,
+        )
+        return
+
+    ds = driver_state
+    if ds is None:
+        return
+
+    # EAR
+    y = y_start
+    if ds.ear:
+        ear_text = (
+            f"EAR: {ds.ear.filtered:.3f} "
+            f"(L:{ds.ear.left:.3f} R:{ds.ear.right:.3f})"
+        )
+        cv2_mod.putText(frame, ear_text, (x, y), font, scale, (255, 255, 255), thick)
+    else:
+        cv2_mod.putText(frame, "EAR: --", (x, y), font, scale, (128, 128, 128), thick)
+
+    # Gaze
+    y += line_h
+    if ds.gaze:
+        gaze_text = (
+            f"Gaze: {ds.gaze.direction.value.upper()} "
+            f"(h:{ds.gaze.horizontal_ratio:.2f} v:{ds.gaze.vertical_ratio:.2f})"
+        )
+        cv2_mod.putText(frame, gaze_text, (x, y), font, scale, (255, 255, 255), thick)
+    else:
+        cv2_mod.putText(frame, "Gaze: --", (x, y), font, scale, (128, 128, 128), thick)
+
+    # Head pose
+    y += line_h
+    if ds.head_pose:
+        head_text = (
+            f"Head: Y:{ds.head_pose.yaw:.1f} "
+            f"P:{ds.head_pose.pitch:.1f} R:{ds.head_pose.roll:.1f}"
+        )
+        cv2_mod.putText(frame, head_text, (x, y), font, scale, (255, 255, 255), thick)
+    else:
+        cv2_mod.putText(frame, "Head: --", (x, y), font, scale, (128, 128, 128), thick)
+
+    # Attention score
+    y += line_h
+    if ds.attention:
+        score = ds.attention.score
+        if score >= 0.7:
+            color = (0, 255, 0)  # green
+        elif score >= 0.4:
+            color = (0, 255, 255)  # yellow
+        else:
+            color = (0, 0, 255)  # red
+        cv2_mod.putText(
+            frame, f"Attention: {score:.2f}", (x, y), font, 0.7, color, thick,
+        )
+    else:
+        cv2_mod.putText(frame, "Attention: --", (x, y), font, 0.7, (128, 128, 128), thick)
+
+    # FPS + mode
+    y += line_h
+    cv2_mod.putText(
+        frame, f"{mode_label} | FPS: {fps:.1f}", (x, y), font, scale, (200, 200, 200), 1,
+    )
+
+    # Quit hint
+    cv2_mod.putText(
+        frame, "Press 'q' to quit", (x, h - 15), font, 0.5, (200, 200, 200), 1,
+    )
+
+
+def main() -> None:
+    """DMS CLI entry point."""
+    parser = argparse.ArgumentParser(
+        prog="dms",
+        description="AI Driver Monitoring System",
+    )
+    parser.add_argument("--version", action="store_true", help="Show version and exit")
+
+    subparsers = parser.add_subparsers(dest="command")
+    subparsers.add_parser("run", help="Start the DMS pipeline")
+
+    # View command
+    view_parser = subparsers.add_parser("view", help="Open debug viewer")
+    view_parser.add_argument(
+        "--landmarks", action="store_true", help="Draw face landmarks"
+    )
+    view_parser.add_argument(
+        "--state", action="store_true", help="Show state estimation (EAR, gaze, head, attention)"
+    )
+    view_mode = view_parser.add_mutually_exclusive_group(required=True)
+    view_mode.add_argument("--live", action="store_true", help="View with live webcam")
+    view_mode.add_argument("--video", type=str, metavar="PATH", help="View with a video file")
+
+    # Test command
+    test_parser = subparsers.add_parser("test", help="Test camera HAL")
+    test_mode = test_parser.add_mutually_exclusive_group(required=True)
+    test_mode.add_argument("--live", action="store_true", help="Test with live webcam")
+    test_mode.add_argument("--video", type=str, metavar="PATH", help="Test with a video file")
+
+    args = parser.parse_args()
+
+    if args.version:
+        from dms import __version__
+
+        print(f"DMS v{__version__}")
+        sys.exit(0)
+
+    if args.command is None:
+        parser.print_help()
+        sys.exit(0)
+
+    if args.command == "test":
+        source = "live" if args.live else "video"
+        video_path = None if args.live else args.video
+        _run_camera_test(source, video_path)
+        return
+
+    if args.command == "view":
+        source = "live" if args.live else "video"
+        video_path = None if args.live else args.video
+        if args.state:
+            _run_view_state(source, video_path, show_landmarks=args.landmarks)
+        elif args.landmarks:
+            _run_view_landmarks(source, video_path)
+        else:
+            print("Use --landmarks or --state. More modes coming in later phases.")
+        return
+
+    print(f"Command '{args.command}' not yet implemented.")

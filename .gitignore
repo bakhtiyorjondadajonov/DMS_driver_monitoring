@@ -1,0 +1,33 @@
+# Virtual environment
+dms_venv/
+
+# Python
+__pycache__/
+*.pyc
+*.pyo
+*.egg-info/
+dist/
+build/
+.eggs/
+
+# ML models (downloaded, not tracked)
+models/
+
+# IDE
+.vscode/
+.idea/
+*.swp
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Environment
+.env
+
+# Database
+*.db
+*.sqlite3
+
+# Claude
+.claude/

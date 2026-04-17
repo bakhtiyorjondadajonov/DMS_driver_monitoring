@@ -1,0 +1,6 @@
+# Edge deployment dependencies (Raspberry Pi / Jetson Nano)
+-r requirements.txt
+picamera2
+gpiozero
+RPi.GPIO
+pygame
