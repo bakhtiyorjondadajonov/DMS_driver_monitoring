@@ -1,34 +1,63 @@
 """Tests for head pose estimation."""
 
+import math
+
 from dms.estimator.head_pose import HeadPoseEstimator
 from dms.perception.schemas import FaceResult, Landmark
 
 
+def _identity_matrix() -> list[list[float]]:
+    """4x4 identity matrix (forward-facing, no rotation)."""
+    return [
+        [1.0, 0.0, 0.0, 0.0],
+        [0.0, 1.0, 0.0, 0.0],
+        [0.0, 0.0, 1.0, 0.0],
+        [0.0, 0.0, 0.0, 1.0],
+    ]
+
+
+def _rotated_y_matrix(angle_deg: float) -> list[list[float]]:
+    """4x4 matrix with rotation around Y axis (yaw)."""
+    a = math.radians(angle_deg)
+    return [
+        [math.cos(a), 0.0, math.sin(a), 0.0],
+        [0.0, 1.0, 0.0, 0.0],
+        [-math.sin(a), 0.0, math.cos(a), 0.0],
+        [0.0, 0.0, 0.0, 1.0],
+    ]
+
+
 class TestHeadPoseEstimator:
-    def test_returns_result_with_enough_landmarks(self) -> None:
-        est = HeadPoseEstimator()
-        # Create 468 landmarks with the 6 solvePnP points in reasonable positions
-        lms = [Landmark(x=0.5, y=0.5, z=0.0)] * 468
-
-        # Place key points in a roughly centered forward-facing arrangement
-        lms[1] = Landmark(x=0.5, y=0.47, z=0.0)  # nose tip
-        lms[152] = Landmark(x=0.5, y=0.75, z=0.0)  # chin
-        lms[33] = Landmark(x=0.38, y=0.38, z=0.0)  # left eye
-        lms[263] = Landmark(x=0.62, y=0.38, z=0.0)  # right eye
-        lms[61] = Landmark(x=0.42, y=0.62, z=0.0)  # left mouth
-        lms[291] = Landmark(x=0.58, y=0.62, z=0.0)  # right mouth
-
-        face = FaceResult(face_detected=True, landmarks=lms)
-        result = est.update(face, frame_w=640, frame_h=480)
-        assert result is not None
-        # Forward-facing should have moderate angles
-        assert abs(result.yaw) < 45
-        assert abs(result.pitch) < 45
-
-    def test_returns_none_for_insufficient_landmarks(self) -> None:
+    def test_forward_facing_near_zero(self) -> None:
         est = HeadPoseEstimator()
         face = FaceResult(
             face_detected=True,
-            landmarks=[Landmark(x=0.5, y=0.5, z=0.0)] * 100,
+            landmarks=[Landmark(x=0.5, y=0.5, z=0.0)] * 468,
+            transformation_matrix=_identity_matrix(),
         )
-        assert est.update(face, 640, 480) is None
+        result = est.update(face)
+        assert result is not None
+        assert abs(result.yaw) < 1.0
+        assert abs(result.pitch) < 1.0
+        assert abs(result.roll) < 1.0
+
+    def test_returns_none_without_matrix(self) -> None:
+        est = HeadPoseEstimator()
+        face = FaceResult(
+            face_detected=True,
+            landmarks=[Landmark(x=0.5, y=0.5, z=0.0)] * 468,
+            transformation_matrix=None,
+        )
+        assert est.update(face) is None
+
+    def test_rotation_produces_nonzero_angles(self) -> None:
+        est = HeadPoseEstimator()
+        face = FaceResult(
+            face_detected=True,
+            landmarks=[Landmark(x=0.5, y=0.5, z=0.0)] * 468,
+            transformation_matrix=_rotated_y_matrix(30.0),
+        )
+        result = est.update(face)
+        assert result is not None
+        # At least one angle should be significantly non-zero
+        assert abs(result.yaw) > 5 or abs(result.pitch) > 5 or abs(result.roll) > 5

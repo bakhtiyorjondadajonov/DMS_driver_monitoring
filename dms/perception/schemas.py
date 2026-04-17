@@ -35,6 +35,7 @@ class FaceResult(BaseModel):
     landmarks: list[Landmark] = []
     bbox_center_x: float = 0.0
     bbox_center_y: float = 0.0
+    transformation_matrix: list[list[float]] | None = None  # 4x4 from MediaPipe
 
     @property
     def landmark_count(self) -> int:

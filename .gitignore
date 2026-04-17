@@ -29,5 +29,8 @@ Thumbs.db
 *.db
 *.sqlite3
 
+# Recordings
+recordings/
+
 # Claude
 .claude/

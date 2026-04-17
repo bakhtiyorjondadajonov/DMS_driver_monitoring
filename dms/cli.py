@@ -23,6 +23,20 @@ def _setup_camera(source: str, video_path: str | None = None) -> None:
     reset_settings()
 
 
+def _make_recorder(cv2_mod, w: int, h: int):  # noqa: ANN001, ANN201
+    """Create a VideoWriter for recording sessions."""
+    import os
+    from datetime import datetime
+
+    os.makedirs("recordings", exist_ok=True)
+    ts = datetime.now().strftime("%Y%m%d_%H%M%S")
+    path = f"recordings/session_{ts}.mp4"
+    fourcc = cv2_mod.VideoWriter_fourcc(*"mp4v")
+    writer = cv2_mod.VideoWriter(path, fourcc, 30, (w, h))
+    print(f"Recording to: {path}", file=sys.stderr)
+    return writer, path
+
+
 def _run_camera_test(source: str, video_path: str | None = None) -> None:
     """Run a visual camera test with OpenCV window."""
     import cv2
@@ -31,8 +45,7 @@ def _run_camera_test(source: str, video_path: str | None = None) -> None:
 
     from dms.hal import get_platform
 
-    platform = get_platform()
-    camera = platform.camera
+    camera = get_platform().camera
 
     if not camera.is_opened():
         print(f"Error: Could not open camera (source={source})")
@@ -53,25 +66,18 @@ def _run_camera_test(source: str, video_path: str | None = None) -> None:
                     print("Error: No frame received from camera.")
                 break
 
+            if source == "live":
+                frame = cv2.flip(frame, 1)
+
             frame_count += 1
             h, w = frame.shape[:2]
             cv2.putText(
-                frame,
-                f"{mode_label} | {w}x{h} | Frame {frame_count}",
-                (10, 30),
-                cv2.FONT_HERSHEY_SIMPLEX,
-                0.7,
-                (0, 255, 0),
-                2,
+                frame, f"{mode_label} | {w}x{h} | Frame {frame_count}",
+                (10, 30), cv2.FONT_HERSHEY_SIMPLEX, 0.7, (0, 255, 0), 2,
             )
             cv2.putText(
-                frame,
-                "Press 'q' to quit | 's' to screenshot",
-                (10, h - 15),
-                cv2.FONT_HERSHEY_SIMPLEX,
-                0.5,
-                (200, 200, 200),
-                1,
+                frame, "Press 'q' to quit | 's' to screenshot",
+                (10, h - 15), cv2.FONT_HERSHEY_SIMPLEX, 0.5, (200, 200, 200), 1,
             )
             cv2.imshow("DMS Camera Test", frame)
 
@@ -87,20 +93,25 @@ def _run_camera_test(source: str, video_path: str | None = None) -> None:
     print(f"Test complete. Total frames: {frame_count}")
 
 
-def _draw_landmarks(frame, face, w, h, cv2_mod) -> None:  # noqa: ANN001
+def _draw_landmarks(  # noqa: ANN001
+    frame, face, w, h, cv2_mod, *, mirror: bool = False,
+) -> None:
     """Draw face and iris landmarks on frame."""
     from dms.perception import FaceRole
 
+    def px(x: float) -> int:
+        return int((1.0 - x) * w) if mirror else int(x * w)
+
     for lm in face.landmarks[:468]:
-        cv2_mod.circle(frame, (int(lm.x * w), int(lm.y * h)), 1, (0, 255, 0), -1)
+        cv2_mod.circle(frame, (px(lm.x), int(lm.y * h)), 1, (0, 255, 0), -1)
 
     if face.has_iris:
         for lm in face.landmarks[468:478]:
-            cv2_mod.circle(frame, (int(lm.x * w), int(lm.y * h)), 2, (0, 0, 255), -1)
+            cv2_mod.circle(frame, (px(lm.x), int(lm.y * h)), 2, (0, 0, 255), -1)
 
     role_color = (0, 255, 0) if face.role == FaceRole.DRIVER else (255, 165, 0)
     top_y = min(lm.y for lm in face.landmarks)
-    label_x = int(face.bbox_center_x * w) - 30
+    label_x = px(face.bbox_center_x) - 30
     label_y = max(20, int(top_y * h) - 60)
     cv2_mod.putText(
         frame, face.role.value.upper(), (label_x, label_y),
@@ -119,8 +130,7 @@ def _run_view_landmarks(source: str, video_path: str | None = None) -> None:
     from dms.hal import get_platform
     from dms.perception import FaceMeshPipeline
 
-    platform = get_platform()
-    camera = platform.camera
+    camera = get_platform().camera
 
     if not camera.is_opened():
         print(f"Error: Could not open camera (source={source})")
@@ -135,6 +145,8 @@ def _run_view_landmarks(source: str, video_path: str | None = None) -> None:
     fps_start = time.monotonic()
     fps_display = 0.0
 
+    mirror = source == "live"
+
     with camera, pipeline:
         while True:
             frame = camera.read()
@@ -146,7 +158,11 @@ def _run_view_landmarks(source: str, video_path: str | None = None) -> None:
                 break
 
             frame_count += 1
+            # Process original frame, then flip for display
             result = pipeline.process(frame)
+
+            if mirror:
+                frame = cv2.flip(frame, 1)
 
             elapsed = time.monotonic() - fps_start
             if elapsed >= 1.0:
@@ -158,7 +174,7 @@ def _run_view_landmarks(source: str, video_path: str | None = None) -> None:
 
             for face in result.faces:
                 if face.face_detected:
-                    _draw_landmarks(frame, face, w, h, cv2)
+                    _draw_landmarks(frame, face, w, h, cv2, mirror=mirror)
 
             if not result.faces:
                 status = "face_detected: false"
@@ -169,13 +185,8 @@ def _run_view_landmarks(source: str, video_path: str | None = None) -> None:
                 status_color = (0, 255, 0)
 
             cv2.putText(
-                frame,
-                f"{mode_label} | FPS: {fps_display:.1f} | {status}",
-                (10, 30),
-                cv2.FONT_HERSHEY_SIMPLEX,
-                0.6,
-                status_color,
-                2,
+                frame, f"{mode_label} | FPS: {fps_display:.1f} | {status}",
+                (10, 30), cv2.FONT_HERSHEY_SIMPLEX, 0.6, status_color, 2,
             )
             cv2.putText(
                 frame, "Press 'q' to quit", (10, h - 15),
@@ -195,6 +206,7 @@ def _run_view_state(
     video_path: str | None = None,
     *,
     show_landmarks: bool = False,
+    record: bool = False,
 ) -> None:
     """Run the state estimation debug viewer."""
     import time
@@ -214,8 +226,7 @@ def _run_view_state(
     from dms.hal import get_platform
     from dms.perception import FaceMeshPipeline
 
-    platform = get_platform()
-    camera = platform.camera
+    camera = get_platform().camera
 
     if not camera.is_opened():
         print(f"Error: Could not open camera (source={source})", file=sys.stderr)
@@ -234,6 +245,10 @@ def _run_view_state(
     fps_start = time.monotonic()
     fps_display = 0.0
     pipeline_start = time.monotonic()
+    writer = None
+    record_path = None
+
+    mirror = source == "live"
 
     with camera, pipeline:
         while True:
@@ -247,7 +262,17 @@ def _run_view_state(
 
             frame_count += 1
             h, w = frame.shape[:2]
+
+            # Process the ORIGINAL frame (AI needs correct geometry)
             result = pipeline.process(frame)
+
+            # Flip for display only (after AI processing)
+            if mirror:
+                frame = cv2.flip(frame, 1)
+
+            # Init recorder on first frame (need dimensions)
+            if record and writer is None:
+                writer, record_path = _make_recorder(cv2, w, h)
 
             # FPS
             elapsed = time.monotonic() - fps_start
@@ -270,9 +295,9 @@ def _run_view_state(
                 driver_state = state.model_copy(update={"attention": attn})
 
                 if show_landmarks:
-                    _draw_landmarks(frame, driver, w, h, cv2)
+                    _draw_landmarks(frame, driver, w, h, cv2, mirror=mirror)
 
-            # Build and print telemetry JSON to stdout
+            # Telemetry JSON to stdout
             timestamp_ms = int((time.monotonic() - pipeline_start) * 1000)
             telemetry = FrameTelemetry(
                 frame_seq=result.frame_seq,
@@ -282,100 +307,141 @@ def _run_view_state(
             )
             print(telemetry.model_dump_json())
 
-            # Draw state overlay on right side of frame
-            _draw_state_overlay(frame, driver_state, face_detected, fps_display, mode_label, cv2)
+            # Draw overlay
+            _draw_state_overlay(frame, driver_state, face_detected, fps_display, cv2)
+
+            # Record frame (with overlay)
+            if writer is not None:
+                writer.write(frame)
 
             cv2.imshow("DMS State Viewer", frame)
 
             if cv2.waitKey(1) & 0xFF == ord("q"):
                 break
 
+    if writer is not None:
+        writer.release()
+        print(f"Recording saved: {record_path}", file=sys.stderr)
+
     cv2.destroyAllWindows()
     print("Viewer closed.", file=sys.stderr)
 
 
 def _draw_state_overlay(  # noqa: ANN001
-    frame, driver_state, face_detected, fps, mode_label, cv2_mod
+    frame, driver_state, face_detected, fps, cv2_mod,
 ) -> None:
-    """Draw state estimation values on the frame."""
+    """Draw human-readable state labels on the frame."""
+    from dms.config import get_settings
+
     h, w = frame.shape[:2]
     x = 10
-    y_start = 30
-    line_h = 28
+    y = 30
+    line_h = 32
     font = cv2_mod.FONT_HERSHEY_SIMPLEX
-    scale = 0.55
+    small = 0.55
     thick = 2
 
-    # Status bar
-    if not face_detected:
+    green = (0, 255, 0)
+    yellow = (0, 255, 255)
+    red = (0, 0, 255)
+    orange = (0, 165, 255)
+    gray = (160, 160, 160)
+    white = (255, 255, 255)
+
+    # No face
+    if not face_detected or driver_state is None:
         cv2_mod.putText(
-            frame, f"{mode_label} | FPS: {fps:.1f} | face_detected: false",
-            (x, y_start), font, scale, (0, 0, 255), thick,
+            frame, "NO FACE DETECTED", (x, y), font, 0.7, red, thick,
+        )
+        cv2_mod.putText(
+            frame, f"FPS: {fps:.1f}", (x, y + line_h), font, small, gray, 1,
+        )
+        cv2_mod.putText(
+            frame, "Press 'q' to quit", (x, h - 15), font, 0.5, gray, 1,
         )
         return
 
     ds = driver_state
-    if ds is None:
-        return
+    cfg = get_settings().thresholds
 
-    # EAR
-    y = y_start
+    # --- Eyes ---
     if ds.ear:
-        ear_text = (
-            f"EAR: {ds.ear.filtered:.3f} "
-            f"(L:{ds.ear.left:.3f} R:{ds.ear.right:.3f})"
-        )
-        cv2_mod.putText(frame, ear_text, (x, y), font, scale, (255, 255, 255), thick)
+        val = ds.ear.filtered
+        if val >= cfg.ear_open:
+            label, color = "EYES OPEN", green
+        elif val <= cfg.ear_closed:
+            label, color = "EYES CLOSED", red
+        else:
+            label, color = "EYES DROOPING", yellow
+        cv2_mod.putText(frame, f"{label} ({val:.3f})", (x, y), font, small, color, thick)
     else:
-        cv2_mod.putText(frame, "EAR: --", (x, y), font, scale, (128, 128, 128), thick)
+        cv2_mod.putText(frame, "Eyes: --", (x, y), font, small, gray, thick)
 
-    # Gaze
+    # --- Gaze ---
     y += line_h
     if ds.gaze:
-        gaze_text = (
-            f"Gaze: {ds.gaze.direction.value.upper()} "
-            f"(h:{ds.gaze.horizontal_ratio:.2f} v:{ds.gaze.vertical_ratio:.2f})"
-        )
-        cv2_mod.putText(frame, gaze_text, (x, y), font, scale, (255, 255, 255), thick)
+        d = ds.gaze.direction.value.upper()
+        if d == "CENTER":
+            label, color = "LOOKING FORWARD", green
+        else:
+            label, color = f"LOOKING {d}", orange
+        cv2_mod.putText(frame, label, (x, y), font, small, color, thick)
     else:
-        cv2_mod.putText(frame, "Gaze: --", (x, y), font, scale, (128, 128, 128), thick)
+        cv2_mod.putText(frame, "Gaze: --", (x, y), font, small, gray, thick)
 
-    # Head pose
+    # --- Head Pose ---
     y += line_h
     if ds.head_pose:
-        head_text = (
-            f"Head: Y:{ds.head_pose.yaw:.1f} "
-            f"P:{ds.head_pose.pitch:.1f} R:{ds.head_pose.roll:.1f}"
-        )
-        cv2_mod.putText(frame, head_text, (x, y), font, scale, (255, 255, 255), thick)
-    else:
-        cv2_mod.putText(frame, "Head: --", (x, y), font, scale, (128, 128, 128), thick)
+        yaw = ds.head_pose.yaw
+        pitch = ds.head_pose.pitch
 
-    # Attention score
-    y += line_h
+        if abs(yaw) < 15 and abs(pitch) < 15:
+            label, color = "HEAD FORWARD", green
+        else:
+            # Determine dominant direction
+            parts = []
+            if abs(yaw) >= 15:
+                parts.append("RIGHT" if yaw > 0 else "LEFT")
+            if abs(pitch) >= 15:
+                parts.append("DOWN" if pitch > 0 else "UP")
+            direction = " & ".join(parts)
+            label = f"HEAD TURNED {direction}"
+            color = orange
+
+        cv2_mod.putText(frame, label, (x, y), font, small, color, thick)
+        # Small angle readout
+        cv2_mod.putText(
+            frame, f"  yaw:{yaw:.0f} pitch:{pitch:.0f}", (x, y + 18),
+            font, 0.4, gray, 1,
+        )
+    else:
+        cv2_mod.putText(frame, "Head: --", (x, y), font, small, gray, thick)
+
+    # --- Attention Score (big) ---
+    y += line_h + 18  # extra space for angle readout
     if ds.attention:
         score = ds.attention.score
         if score >= 0.7:
-            color = (0, 255, 0)  # green
+            label, color = "ATTENTIVE", green
         elif score >= 0.4:
-            color = (0, 255, 255)  # yellow
+            label, color = "DISTRACTED", yellow
         else:
-            color = (0, 0, 255)  # red
+            label, color = "DANGER", red
+
         cv2_mod.putText(
-            frame, f"Attention: {score:.2f}", (x, y), font, 0.7, color, thick,
+            frame, f"{label} ({score:.0%})", (x, y), font, 0.8, color, thick,
         )
     else:
-        cv2_mod.putText(frame, "Attention: --", (x, y), font, 0.7, (128, 128, 128), thick)
+        cv2_mod.putText(frame, "Attention: --", (x, y), font, 0.7, gray, thick)
 
-    # FPS + mode
-    y += line_h
-    cv2_mod.putText(
-        frame, f"{mode_label} | FPS: {fps:.1f}", (x, y), font, scale, (200, 200, 200), 1,
-    )
+    # --- FPS ---
+    y += line_h + 4
+    cv2_mod.putText(frame, f"FPS: {fps:.1f}", (x, y), font, small, white, 1)
 
-    # Quit hint
+    # --- Quit hint ---
     cv2_mod.putText(
-        frame, "Press 'q' to quit", (x, h - 15), font, 0.5, (200, 200, 200), 1,
+        frame, "Press 'q' to quit | 'r' = recording", (x, h - 15),
+        font, 0.45, gray, 1,
     )
 
 
@@ -392,12 +458,12 @@ def main() -> None:
 
     # View command
     view_parser = subparsers.add_parser("view", help="Open debug viewer")
+    view_parser.add_argument("--landmarks", action="store_true", help="Draw face landmarks")
     view_parser.add_argument(
-        "--landmarks", action="store_true", help="Draw face landmarks"
+        "--state", action="store_true",
+        help="Show state estimation (EAR, gaze, head, attention)",
     )
-    view_parser.add_argument(
-        "--state", action="store_true", help="Show state estimation (EAR, gaze, head, attention)"
-    )
+    view_parser.add_argument("--record", action="store_true", help="Record session to video")
     view_mode = view_parser.add_mutually_exclusive_group(required=True)
     view_mode.add_argument("--live", action="store_true", help="View with live webcam")
     view_mode.add_argument("--video", type=str, metavar="PATH", help="View with a video file")
@@ -430,11 +496,15 @@ def main() -> None:
         source = "live" if args.live else "video"
         video_path = None if args.live else args.video
         if args.state:
-            _run_view_state(source, video_path, show_landmarks=args.landmarks)
+            _run_view_state(
+                source, video_path,
+                show_landmarks=args.landmarks,
+                record=args.record,
+            )
         elif args.landmarks:
             _run_view_landmarks(source, video_path)
         else:
-            print("Use --landmarks or --state. More modes coming in later phases.")
+            print("Use --landmarks or --state.")
         return
 
     print(f"Command '{args.command}' not yet implemented.")

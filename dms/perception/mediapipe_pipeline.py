@@ -66,6 +66,7 @@ class FaceMeshPipeline:
             num_faces=cfg.max_faces,
             min_face_detection_confidence=cfg.min_detection_confidence,
             min_tracking_confidence=cfg.min_tracking_confidence,
+            output_facial_transformation_matrixes=True,
         )
         self._landmarker = FaceLandmarker.create_from_options(options)
         self._frame_seq = 0
@@ -112,7 +113,9 @@ class FaceMeshPipeline:
             return FrameResult(faces=[], frame_seq=self._frame_seq)
 
         faces: list[FaceResult] = []
-        for face_landmarks in results.face_landmarks:
+        has_matrices = bool(results.facial_transformation_matrixes)
+
+        for idx, face_landmarks in enumerate(results.face_landmarks):
             landmarks = [
                 Landmark(x=lm.x, y=lm.y, z=lm.z) for lm in face_landmarks
             ]
@@ -122,12 +125,19 @@ class FaceMeshPipeline:
             center_x = sum(xs) / len(xs)
             center_y = sum(ys) / len(ys)
 
+            # Extract 4x4 transformation matrix if available
+            tmat = None
+            if has_matrices and idx < len(results.facial_transformation_matrixes):
+                raw = results.facial_transformation_matrixes[idx]
+                tmat = [list(row) for row in np.array(raw).tolist()]
+
             faces.append(
                 FaceResult(
                     face_detected=True,
                     landmarks=landmarks,
                     bbox_center_x=center_x,
                     bbox_center_y=center_y,
+                    transformation_matrix=tmat,
                 )
             )
 

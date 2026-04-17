@@ -1,110 +1,81 @@
-"""Head pose estimation via OpenCV solvePnP."""
+"""Head pose estimation from MediaPipe's facial transformation matrix.
+
+Uses the 4x4 transformation matrix from FaceLandmarker which is computed
+via Procrustes analysis on all 468 landmarks against Google's canonical
+face model. This is more accurate than solvePnP with 6 points because
+it uses all landmarks and the correct 3D model.
+
+Reference: https://developers.googleblog.com/mediapipe-3d-face-transform/
+"""
 
 from __future__ import annotations
 
 import math
 
-import cv2
 import numpy as np
 
 from dms.estimator.schemas import HeadPoseResult
 from dms.perception.schemas import FaceResult
 
-# 6 reference 3D model points (generic face, arbitrary units)
-_MODEL_POINTS = np.array(
-    [
-        [0.0, 0.0, 0.0],  # Nose tip
-        [0.0, -330.0, -65.0],  # Chin
-        [-225.0, 170.0, -135.0],  # Left eye outer corner
-        [225.0, 170.0, -135.0],  # Right eye outer corner
-        [-150.0, -150.0, -125.0],  # Left mouth corner
-        [150.0, -150.0, -125.0],  # Right mouth corner
-    ],
-    dtype=np.float64,
-)
 
-# Corresponding MediaPipe landmark indices
-_LANDMARK_INDICES = [1, 152, 33, 263, 61, 291]
+def _rotation_matrix_to_euler(rmat: np.ndarray) -> tuple[float, float, float]:
+    """Extract yaw, pitch, roll from a 3x3 rotation matrix.
 
-# Minimum required landmark index
-_MIN_LANDMARKS = max(_LANDMARK_INDICES) + 1  # 292
+    Uses Tait-Bryan ZYX convention:
+    - Yaw (Z): head turning left/right. Positive = right.
+    - Pitch (X): head tilting up/down. Positive = down.
+    - Roll (Y): head tilting sideways. Positive = right shoulder.
 
-
-def _get_camera_matrix(frame_w: int, frame_h: int) -> np.ndarray:
-    """Build approximate camera intrinsic matrix from frame dimensions."""
-    focal_length = float(frame_w)
-    center = (frame_w / 2.0, frame_h / 2.0)
-    return np.array(
-        [
-            [focal_length, 0, center[0]],
-            [0, focal_length, center[1]],
-            [0, 0, 1],
-        ],
-        dtype=np.float64,
-    )
-
-
-def _rotation_to_euler(rvec: np.ndarray) -> tuple[float, float, float]:
-    """Convert Rodrigues rotation vector to yaw, pitch, roll in degrees."""
-    rmat, _ = cv2.Rodrigues(rvec)
-
+    MediaPipe uses an OpenGL-like coordinate system, so we adjust
+    the sign conventions to match intuitive driver monitoring directions.
+    """
     sy = math.sqrt(rmat[0, 0] ** 2 + rmat[1, 0] ** 2)
 
     if sy > 1e-6:
-        pitch = math.atan2(-rmat[2, 0], sy)
-        yaw = math.atan2(rmat[1, 0], rmat[0, 0])
-        roll = math.atan2(rmat[2, 1], rmat[2, 2])
+        x = math.atan2(rmat[2, 1], rmat[2, 2])
+        y = math.atan2(-rmat[2, 0], sy)
+        z = math.atan2(rmat[1, 0], rmat[0, 0])
     else:
-        pitch = math.atan2(-rmat[2, 0], sy)
-        yaw = math.atan2(-rmat[1, 2], rmat[1, 1])
-        roll = 0.0
+        x = math.atan2(-rmat[1, 2], rmat[1, 1])
+        y = math.atan2(-rmat[2, 0], sy)
+        z = 0.0
 
-    return math.degrees(yaw), math.degrees(pitch), math.degrees(roll)
+    # Map to driver monitoring conventions:
+    # yaw = z rotation, pitch = x rotation, roll = y rotation
+    yaw = math.degrees(z)
+    pitch = math.degrees(x)
+    roll = math.degrees(y)
+
+    return yaw, pitch, roll
 
 
 class HeadPoseEstimator:
-    """Estimates head yaw/pitch/roll using OpenCV solvePnP."""
-
-    def __init__(self) -> None:
-        self._camera_matrix: np.ndarray | None = None
-        self._dist_coeffs = np.zeros((4, 1), dtype=np.float64)
-        self._frame_size: tuple[int, int] = (0, 0)
+    """Estimates head yaw/pitch/roll from MediaPipe's transformation matrix."""
 
     def update(
         self,
         face: FaceResult,
-        frame_w: int,
-        frame_h: int,
+        frame_w: int = 0,
+        frame_h: int = 0,
     ) -> HeadPoseResult | None:
-        """Estimate head pose from face landmarks.
+        """Extract head pose from the facial transformation matrix.
 
-        Returns None if insufficient landmarks or solvePnP fails.
+        Args:
+            face: FaceResult with transformation_matrix from MediaPipe.
+            frame_w: Frame width (unused, kept for API compatibility).
+            frame_h: Frame height (unused, kept for API compatibility).
+
+        Returns:
+            HeadPoseResult with yaw/pitch/roll in degrees, or None
+            if no transformation matrix is available.
         """
-        if face.landmark_count < _MIN_LANDMARKS:
+        if face.transformation_matrix is None:
             return None
 
-        if (frame_w, frame_h) != self._frame_size:
-            self._camera_matrix = _get_camera_matrix(frame_w, frame_h)
-            self._frame_size = (frame_w, frame_h)
+        mat = np.array(face.transformation_matrix)
+        rmat = mat[:3, :3]
 
-        lms = face.landmarks
-        image_points = np.array(
-            [[lms[idx].x * frame_w, lms[idx].y * frame_h] for idx in _LANDMARK_INDICES],
-            dtype=np.float64,
-        )
-
-        success, rvec, _tvec = cv2.solvePnP(
-            _MODEL_POINTS,
-            image_points,
-            self._camera_matrix,
-            self._dist_coeffs,
-            flags=cv2.SOLVEPNP_ITERATIVE,
-        )
-
-        if not success:
-            return None
-
-        yaw, pitch, roll = _rotation_to_euler(rvec)
+        yaw, pitch, roll = _rotation_matrix_to_euler(rmat)
 
         return HeadPoseResult(
             yaw=round(yaw, 2),
