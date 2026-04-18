@@ -82,6 +82,36 @@ analytics:
   # Days to retain evidence clips before auto-cleanup
   retention_days: 30
 
+  # Per-rule toggles (set false to disable individual rules)
+  rule_break_suggestion: true
+  rule_attention_declining: true
+  rule_multiple_drowsy: true
+  rule_frequent_distraction: true
+  rule_high_fatigue: true
+  rule_microsleep_alert: true
+
+  # Rule thresholds
+  # Attention declining: avg attention EMA below this triggers warning
+  attention_declining_threshold: 0.55
+  # Attention must recover above this to resolve the suggestion
+  attention_declining_resolve: 0.65
+  # Drowsy events lookback window (minutes)
+  drowsy_lookback_minutes: 10
+  # Number of drowsy events in lookback to trigger suggestion
+  drowsy_count_threshold: 3
+  # Distraction events lookback window (minutes)
+  distraction_lookback_minutes: 5
+  # Number of distraction events in lookback to trigger suggestion
+  distraction_count_threshold: 4
+  # PERCLOS EMA above this = high fatigue (NHTSA: 0.25 = moderate drowsiness)
+  perclos_fatigue_threshold: 0.25
+  # PERCLOS EMA must drop below this to resolve fatigue suggestion
+  perclos_fatigue_resolve: 0.15
+  # Minutes of zero microsleep to clear microsleep suggestion
+  microsleep_clear_minutes: 2
+  # EMA smoothing factor (0.3 = ~5 minute span)
+  ema_alpha: 0.3
+
 network:
   # Port for the FastAPI backend
   api_port: 8000

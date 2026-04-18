@@ -51,7 +51,7 @@ make fmt       # Auto-format code
 | 1.2 | COMPLETE | Perception module (MediaPipe Face Mesh + Iris) |
 | 1.3 | COMPLETE | State estimator (EAR, gaze, head pose, attention) |
 | 1.4 | COMPLETE | Drowsiness and fatigue detection (state machine + alerts) |
-| 1.5 | NOT STARTED | Behavior analytics (ring buffer, aggregator, rules) |
+| 1.5 | COMPLETE | Behavior analytics (PERCLOS, per-minute stats, 6 rules) |
 | 1.6 | NOT STARTED | Identity, liveness, authorization (2 weeks) |
 | RG1 | NOT STARTED | Review Gate 1 — verify AI end-to-end on test clips |
 | 2.1-2.6 | NOT STARTED | Backend (FastAPI, SQLite, WebSocket, Firebase, auth) |

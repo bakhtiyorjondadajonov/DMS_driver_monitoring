@@ -90,6 +90,9 @@ class FrameTelemetry(BaseModel):
     safety_state: str | None = None
     safety_event: dict | None = None
 
+    # Phase 1.5 — behavior analytics suggestions
+    active_suggestions: list[dict] | None = None
+
     # Phase 1.6 placeholders
     identity: str | None = None
     auth_status: str | None = None

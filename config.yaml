@@ -48,6 +48,22 @@ analytics:
   rules_enabled: true
   break_suggestion_after_minutes: 120
   retention_days: 30
+  rule_break_suggestion: true
+  rule_attention_declining: true
+  rule_multiple_drowsy: true
+  rule_frequent_distraction: true
+  rule_high_fatigue: true
+  rule_microsleep_alert: true
+  attention_declining_threshold: 0.55
+  attention_declining_resolve: 0.65
+  drowsy_lookback_minutes: 10
+  drowsy_count_threshold: 3
+  distraction_lookback_minutes: 5
+  distraction_count_threshold: 4
+  perclos_fatigue_threshold: 0.25
+  perclos_fatigue_resolve: 0.15
+  microsleep_clear_minutes: 2
+  ema_alpha: 0.3
 
 network:
   api_port: 8000

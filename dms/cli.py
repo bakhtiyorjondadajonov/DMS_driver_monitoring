@@ -216,6 +216,7 @@ def _run_view_state(
     _setup_camera(source, video_path)
 
     from dms.alerts import AlertEngine
+    from dms.analytics import FrameSample, MinuteAggregator, RuleEngine, TelemetryRingBuffer
     from dms.config import get_settings
     from dms.estimator import (
         DriverState,
@@ -256,6 +257,12 @@ def _run_view_state(
         sound_player=platform.sound,
         sound_enabled=get_settings().sound.enabled,
     )
+
+    settings = get_settings()
+    ring_buffer = TelemetryRingBuffer(window_s=60.0)
+    minute_agg = MinuteAggregator(ring_buffer)
+    rule_engine = RuleEngine(settings.analytics)
+    ear_closed_thresh = settings.thresholds.ear_closed
 
     total_frames = 0
     fps_frame_count = 0
@@ -339,8 +346,49 @@ def _run_view_state(
                 # No face → reset timers to prevent false alerts on reappearance
                 fatigue_sm.reset()
 
-            # Telemetry JSON to stdout
+            # Compute occlusion state for analytics and telemetry
             is_occluded = occlusion_det.is_occluded if driver else False
+
+            # Analytics: feed ring buffer and check minute boundary
+            sample = FrameSample(
+                timestamp_s=timestamp_s,
+                attention_score=(
+                    driver_state.attention.score
+                    if driver_state and driver_state.attention
+                    else None
+                ),
+                ear_filtered=(
+                    driver_state.ear.filtered if driver_state and driver_state.ear else None
+                ),
+                eye_closed=(
+                    driver_state is not None
+                    and driver_state.ear is not None
+                    and driver_state.ear.filtered <= ear_closed_thresh
+                ),
+                gaze_center=(
+                    driver_state is not None
+                    and driver_state.gaze is not None
+                    and driver_state.gaze.direction.value == "center"
+                ),
+                face_detected=face_detected,
+                occlusion_detected=is_occluded if driver else False,
+                safety_state=safety_state_str,
+            )
+            ring_buffer.append(sample)
+
+            minute_row = minute_agg.tick(timestamp_s)
+            if minute_row is not None:
+                rule_engine.evaluate(
+                    minute_agg.history, minute_agg.session_duration_minutes,
+                )
+
+            suggestions_list = (
+                [s.model_dump() for s in rule_engine.active_suggestions]
+                if rule_engine.active_suggestions
+                else None
+            )
+
+            # Telemetry JSON to stdout
             telemetry = FrameTelemetry(
                 frame_seq=result.frame_seq,
                 timestamp_ms=timestamp_ms,
@@ -349,6 +397,7 @@ def _run_view_state(
                 occlusion_detected=is_occluded,
                 safety_state=safety_state_str,
                 safety_event=safety_event_dict,
+                active_suggestions=suggestions_list,
             )
             print(telemetry.model_dump_json())
 
@@ -357,6 +406,7 @@ def _run_view_state(
                 frame, driver_state, face_detected, fps_display, cv2,
                 safety_state=safety_state_str,
                 occlusion_detected=is_occluded,
+                suggestions=suggestions_list,
             )
 
             # Record frame (with overlay)
@@ -380,6 +430,7 @@ def _draw_state_overlay(  # noqa: ANN001
     frame, driver_state, face_detected, fps, cv2_mod,
     safety_state: str | None = None,
     occlusion_detected: bool = False,
+    suggestions: list[dict] | None = None,
 ) -> None:
     """Draw human-readable state labels on the frame."""
     from dms.config import get_settings
@@ -508,6 +559,15 @@ def _draw_state_overlay(  # noqa: ANN001
         cv2_mod.putText(
             frame, f"ALERT: {safety_state.upper()}", (x, y), font, 0.9, ac, 3,
         )
+
+    # --- Suggestions ---
+    if suggestions:
+        sev_colors = {1: (200, 200, 100), 2: yellow, 3: red}
+        for sug in suggestions:
+            y += line_h
+            sc = sev_colors.get(sug.get("severity", 1), white)
+            msg = sug.get("message", "")
+            cv2_mod.putText(frame, msg, (x, y), font, 0.4, sc, 1)
 
     # --- FPS ---
     y += line_h + 4

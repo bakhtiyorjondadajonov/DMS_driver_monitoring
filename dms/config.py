@@ -60,6 +60,26 @@ class AnalyticsConfig(BaseModel):
     break_suggestion_after_minutes: int = 120
     retention_days: int = 30
 
+    # Per-rule toggles
+    rule_break_suggestion: bool = True
+    rule_attention_declining: bool = True
+    rule_multiple_drowsy: bool = True
+    rule_frequent_distraction: bool = True
+    rule_high_fatigue: bool = True
+    rule_microsleep_alert: bool = True
+
+    # Rule thresholds
+    attention_declining_threshold: float = 0.55
+    attention_declining_resolve: float = 0.65
+    drowsy_lookback_minutes: int = 10
+    drowsy_count_threshold: int = 3
+    distraction_lookback_minutes: int = 5
+    distraction_count_threshold: int = 4
+    perclos_fatigue_threshold: float = 0.25
+    perclos_fatigue_resolve: float = 0.15
+    microsleep_clear_minutes: int = 2
+    ema_alpha: float = 0.3
+
 
 class NetworkConfig(BaseModel):
     api_port: int = 8000
