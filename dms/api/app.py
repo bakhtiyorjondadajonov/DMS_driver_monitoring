@@ -6,6 +6,8 @@ CORS configured for dashboard development on localhost:5173.
 
 from __future__ import annotations
 
+import asyncio
+import contextlib
 import logging
 from contextlib import asynccontextmanager
 
@@ -17,7 +19,11 @@ from dms.api.dependencies import set_event_bus, set_session_factory
 from dms.api.exceptions import DMSError, dms_error_handler
 from dms.api.v1.endpoints.status import set_start_time
 from dms.api.v1.router import v1_router
+from dms.api.ws.hub import ConnectionManager
+from dms.api.ws.live import router as ws_router
+from dms.config import get_settings
 from dms.runtime.event_bus import EventBus
+from dms.runtime.pipeline import PipelineRunner
 from dms.storage.database import create_engine, create_session_factory, init_db
 
 logger = logging.getLogger(__name__)
@@ -27,6 +33,7 @@ logger = logging.getLogger(__name__)
 async def lifespan(app: FastAPI):  # noqa: ANN201
     """Application lifespan: startup and shutdown."""
     logger.info("DMS API starting up...")
+    settings = get_settings()
 
     # Database
     engine = create_engine()
@@ -38,15 +45,41 @@ async def lifespan(app: FastAPI):  # noqa: ANN201
     event_bus = EventBus()
     set_event_bus(event_bus)
 
+    # WebSocket connection manager
+    ws_hz = settings.network.ws_downsample_hz
+    manager = ConnectionManager(downsample_hz=ws_hz)
+    app.state.connection_manager = manager
+
+    # Bridge: AI thread → EventBus → async queue → WebSocket broadcast
+    loop = asyncio.get_running_loop()
+
+    def _on_telemetry(event_type: str, data: dict) -> None:  # noqa: ARG001
+        """Sync handler called from AI thread — enqueues to async broadcast."""
+        manager.enqueue_from_thread(data, loop)
+
+    event_bus.subscribe("telemetry", _on_telemetry)
+
+    # Start broadcast background task
+    broadcast_task = asyncio.create_task(manager.start_broadcast_loop())
+
+    # Start AI pipeline
+    pipeline_runner = PipelineRunner(event_bus)
+    pipeline_runner.start()
+
     app.state.engine = engine
     app.state.event_bus = event_bus
+    app.state.pipeline_runner = pipeline_runner
 
     set_start_time()
-    logger.info("DMS API ready")
+    logger.info("DMS API ready (WS at %d Hz)", ws_hz)
     yield
 
     # Shutdown
     logger.info("DMS API shutting down...")
+    pipeline_runner.stop()
+    broadcast_task.cancel()
+    with contextlib.suppress(asyncio.CancelledError):
+        await broadcast_task
     event_bus.clear()
     engine.dispose()
     logger.info("DMS API stopped")
@@ -73,10 +106,11 @@ def create_app() -> FastAPI:
         allow_headers=["*"],
     )
 
-    # Exception handlers (only DMS errors — let FastAPI handle its own 404/422)
+    # Exception handlers
     app.add_exception_handler(DMSError, dms_error_handler)
 
     # Routes
     app.include_router(v1_router)
+    app.include_router(ws_router)
 
     return app
