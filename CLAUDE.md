@@ -53,8 +53,9 @@ make fmt       # Auto-format code
 | 1.4 | COMPLETE | Drowsiness and fatigue detection (state machine + alerts) |
 | 1.5 | COMPLETE | Behavior analytics (PERCLOS, per-minute stats, 6 rules) |
 | 1.6 | COMPLETE | Identity, liveness, authorization + confidence monitoring |
-| RG1 | NOT STARTED | Review Gate 1 — verify AI end-to-end on test clips |
-| 2.1-2.6 | NOT STARTED | Backend (FastAPI, SQLite, WebSocket, Firebase, auth) |
+| RG1 | COMPLETE | Review Gate 1 — all checks passed |
+| 2.1 | COMPLETE | FastAPI scaffolding (app, status endpoints, event bus, DB) |
+| 2.2-2.6 | NOT STARTED | WebSocket, persistence, REST endpoints, Firebase, auth |
 | RG2 | NOT STARTED | Review Gate 2 — verify endpoints + notifications |
 | 3.1-3.6 | NOT STARTED | Web dashboard (Vite + React + TypeScript) |
 | RG3 | NOT STARTED | Review Gate 3 — full user journey + dashboard polish |

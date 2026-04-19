@@ -753,6 +753,11 @@ def main() -> None:
     view_mode.add_argument("--live", action="store_true", help="View with live webcam")
     view_mode.add_argument("--video", type=str, metavar="PATH", help="View with a video file")
 
+    # Serve command
+    serve_parser = subparsers.add_parser("serve", help="Start the API server")
+    serve_parser.add_argument("--port", type=int, default=None, help="Port (default from config)")
+    serve_parser.add_argument("--host", type=str, default="0.0.0.0", help="Host to bind")
+
     # Test command
     test_parser = subparsers.add_parser("test", help="Test camera HAL")
     test_mode = test_parser.add_mutually_exclusive_group(required=True)
@@ -770,6 +775,20 @@ def main() -> None:
     if args.command is None:
         parser.print_help()
         sys.exit(0)
+
+    if args.command == "serve":
+        import uvicorn
+
+        from dms.api.app import create_app
+        from dms.config import get_settings
+
+        settings = get_settings()
+        port = args.port or settings.network.api_port
+        app = create_app()
+        print(f"Starting DMS API on {args.host}:{port}")
+        print(f"Docs: http://localhost:{port}/docs")
+        uvicorn.run(app, host=args.host, port=port, log_level="info")
+        return
 
     if args.command == "test":
         source = "live" if args.live else "video"

@@ -18,6 +18,10 @@ dependencies = [
     "PyYAML>=6.0",
     "psutil>=5.9",
     "simpleaudio>=1.0.4",
+    "fastapi[standard]>=0.115",
+    "sqlalchemy>=2.0.30",
+    "alembic>=1.14",
+    "structlog>=24.0",
 ]
 
 [project.optional-dependencies]
