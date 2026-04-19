@@ -32,5 +32,8 @@ Thumbs.db
 # Recordings
 recordings/
 
+# User data (SQLite)
+data/
+
 # Claude
 .claude/

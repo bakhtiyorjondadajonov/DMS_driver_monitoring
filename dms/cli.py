@@ -217,6 +217,7 @@ def _run_view_state(
 
     from dms.alerts import AlertEngine
     from dms.analytics import FrameSample, MinuteAggregator, RuleEngine, TelemetryRingBuffer
+    from dms.authorization import AuthorizationEngine, PermitManager
     from dms.config import get_settings
     from dms.estimator import (
         DriverState,
@@ -229,6 +230,14 @@ def _run_view_state(
     )
     from dms.fatigue import FatigueStateMachine
     from dms.hal import get_platform
+    from dms.identity import (
+        FaceEmbedder,
+        IdentityDebouncer,
+        IdentityMatcher,
+        IdentityResult,
+        UserStore,
+    )
+    from dms.identity.liveness import LivenessDetector
     from dms.perception import FaceMeshPipeline
 
     platform = get_platform()
@@ -264,6 +273,30 @@ def _run_view_state(
     rule_engine = RuleEngine(settings.analytics)
     ear_closed_thresh = settings.thresholds.ear_closed
 
+    # Identity recognition
+    user_store = UserStore()
+    enrolled_users = user_store.get_all_users()
+    embedder = FaceEmbedder()
+    matcher = IdentityMatcher(
+        match_threshold=settings.recognition.confidence_match,
+        pending_threshold=settings.recognition.confidence_pending,
+    )
+    debouncer = IdentityDebouncer(
+        debounce_duration_s=settings.recognition.debounce_duration_s,
+        weakening_timeout_s=settings.recognition.confidence_weakening_timeout_s,
+    )
+    liveness_det = LivenessDetector()
+    permit_mgr = PermitManager()
+    auth_engine = AuthorizationEngine(permit_mgr)
+    identity_frame_interval = 15  # run recognition every 15th frame (~2 Hz)
+
+    if enrolled_users:
+        print(
+            f"Loaded {len(enrolled_users)} enrolled user(s)", file=sys.stderr,
+        )
+    else:
+        print("No enrolled users. Run: python scripts/enroll_cli.py", file=sys.stderr)
+
     total_frames = 0
     fps_frame_count = 0
     fps_start = time.monotonic()
@@ -274,7 +307,7 @@ def _run_view_state(
 
     mirror = source == "live"
 
-    with camera, pipeline:
+    with camera, pipeline, embedder:
         while True:
             frame = camera.read()
             if frame is None:
@@ -306,9 +339,15 @@ def _run_view_state(
                 fps_frame_count = 0
                 fps_start = time.monotonic()
 
+            # Timestamps
+            timestamp_ms = int((time.monotonic() - pipeline_start) * 1000)
+            timestamp_s = timestamp_ms / 1000.0
+
             driver = result.driver
             driver_state = None
             face_detected = driver is not None
+            occluded = False
+            last_match = None
 
             if driver:
                 ear = ear_est.update(driver)
@@ -330,9 +369,81 @@ def _run_view_state(
                 if show_landmarks:
                     _draw_landmarks(frame, driver, w, h, cv2, mirror=mirror)
 
+                # Feed liveness signals every frame (free — already computed)
+                if head:
+                    liveness_det.feed_head_pose(head.yaw, head.pitch)
+                avg_z = sum(lm.z for lm in driver.landmarks[:468]) / 468
+                liveness_det.feed_z_value(avg_z)
+
+                # Identity recognition at 2 Hz (every 15th frame)
+                last_match = None
+                if total_frames % identity_frame_interval == 0 and enrolled_users:
+                    original_frame = cv2.flip(frame, 1) if mirror else frame
+                    emb = embedder.compute_single(original_frame)
+                    if emb is not None:
+                        last_match = matcher.match(emb, enrolled_users)
+
+                        # Feed embedding diff for liveness Stage C
+                        if hasattr(embedder, "_last_emb"):
+                            diff = 1.0 - sum(
+                                a * b
+                                for a, b in zip(
+                                    emb, embedder._last_emb, strict=False,
+                                )
+                            )
+                            liveness_det.feed_embedding_diff(abs(diff))
+                        embedder._last_emb = emb  # type: ignore[attr-defined]
+
+                    debouncer.update(
+                        last_match, timestamp_s,
+                        occlusion=occluded,
+                        face_detected=True,
+                    )
+
+            # Feed blink events to liveness (from fatigue blink tracker)
+            if (
+                driver_state is not None
+                and driver_state.ear is not None
+                and driver_state.ear.filtered >= ear_closed_thresh
+                and hasattr(fatigue_sm, "_blink_tracker")
+                and fatigue_sm.blink_tracker.blink_count > 0
+            ):
+                liveness_det.feed_blink(timestamp_s)
+
+            # Tell debouncer when face disappears
+            if not face_detected:
+                debouncer.update(None, timestamp_s, face_detected=False)
+
+            # Resolve identity and auth state
+            committed_id = debouncer.committed_identity
+            committed_name = debouncer.committed_name
+            committed_role = None
+            if committed_id:
+                for u in enrolled_users:
+                    if u.user_id == committed_id:
+                        committed_role = u.role
+                        break
+
+            identity_str = committed_name if committed_id else None
+            auth_status_str: str | None = None
+
+            # Run auth engine
+            id_result = IdentityResult(
+                match=last_match,
+                occlusion_blocked=occlusion_det.is_occluded,
+                liveness=liveness_det.is_live,
+            )
+            auth_engine.update(
+                id_result,
+                committed_user_id=committed_id,
+                committed_user_role=committed_role,
+                timestamp_s=timestamp_s,
+                occlusion=occlusion_det.is_occluded,
+                face_detected=face_detected,
+            )
+            auth_status_str = auth_engine.current_state.value
+
             # Run fatigue state machine and alert engine
-            timestamp_ms = int((time.monotonic() - pipeline_start) * 1000)
-            timestamp_s = timestamp_ms / 1000.0
             safety_state_str: str | None = None
             safety_event_dict: dict | None = None
 
@@ -398,6 +509,8 @@ def _run_view_state(
                 safety_state=safety_state_str,
                 safety_event=safety_event_dict,
                 active_suggestions=suggestions_list,
+                identity=identity_str,
+                auth_status=auth_status_str,
             )
             print(telemetry.model_dump_json())
 
@@ -407,6 +520,9 @@ def _run_view_state(
                 safety_state=safety_state_str,
                 occlusion_detected=is_occluded,
                 suggestions=suggestions_list,
+                identity=identity_str,
+                auth_status=auth_status_str,
+                confidence_status=debouncer.confidence_status.value,
             )
 
             # Record frame (with overlay)
@@ -431,6 +547,9 @@ def _draw_state_overlay(  # noqa: ANN001
     safety_state: str | None = None,
     occlusion_detected: bool = False,
     suggestions: list[dict] | None = None,
+    identity: str | None = None,
+    auth_status: str | None = None,
+    confidence_status: str | None = None,
 ) -> None:
     """Draw human-readable state labels on the frame."""
     from dms.config import get_settings
@@ -447,6 +566,7 @@ def _draw_state_overlay(  # noqa: ANN001
     yellow = (0, 255, 255)
     red = (0, 0, 255)
     orange = (0, 165, 255)
+    amber = (0, 200, 255)
     gray = (160, 160, 160)
     white = (255, 255, 255)
 
@@ -466,8 +586,38 @@ def _draw_state_overlay(  # noqa: ANN001
     ds = driver_state
     cfg = get_settings().thresholds
 
+    # --- Identity ---
+    if identity and auth_status:
+        auth_label = auth_status.upper().replace("_", " ")
+        id_text = f"DRIVER: {identity} ({auth_label})"
+        id_color = green if auth_status in ("owner", "authorized") else yellow
+
+        # Confidence warning overrides color
+        if confidence_status == "weakening":
+            id_text += " - VERIFICATION WEAKENING"
+            id_color = yellow
+        elif confidence_status == "lost":
+            id_text = "IDENTITY LOST - RE-VERIFYING"
+            id_color = red
+
+        cv2_mod.putText(frame, id_text, (x, y), font, 0.55, id_color, thick)
+    elif auth_status == "unknown":
+        cv2_mod.putText(frame, "UNKNOWN DRIVER", (x, y), font, 0.7, red, thick)
+    elif auth_status == "spoof_suspected":
+        cv2_mod.putText(
+            frame, "SPOOF SUSPECTED", (x, y), font, 0.7, red, thick,
+        )
+    elif auth_status == "occluded_unverified":
+        cv2_mod.putText(
+            frame, "OCCLUDED - UNVERIFIED", (x, y), font, 0.6, amber, thick,
+        )
+    else:
+        cv2_mod.putText(
+            frame, "Identifying...", (x, y), font, small, yellow, thick,
+        )
+    y += line_h
+
     # --- Occlusion warning / Eyes ---
-    amber = (0, 200, 255)
     if occlusion_detected:
         cv2_mod.putText(
             frame, "SUNGLASSES DETECTED", (x, y), font, small, amber, thick,

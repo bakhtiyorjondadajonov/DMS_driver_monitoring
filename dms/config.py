@@ -53,6 +53,7 @@ class RecognitionConfig(BaseModel):
     confidence_match: float = 0.90
     confidence_pending: float = 0.70
     debounce_duration_s: float = 5.0
+    confidence_weakening_timeout_s: float = 10.0
 
 
 class AnalyticsConfig(BaseModel):

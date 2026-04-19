@@ -43,6 +43,7 @@ recognition:
   confidence_match: 0.90
   confidence_pending: 0.70
   debounce_duration_s: 5.0
+  confidence_weakening_timeout_s: 10.0
 
 analytics:
   rules_enabled: true

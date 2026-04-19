@@ -73,6 +73,8 @@ recognition:
   confidence_pending: 0.70
   # Seconds of consistent identity before committing recognition
   debounce_duration_s: 5.0
+  # Seconds of failed verification before identity resets
+  confidence_weakening_timeout_s: 10.0
 
 analytics:
   # Enable/disable rule-based suggestions

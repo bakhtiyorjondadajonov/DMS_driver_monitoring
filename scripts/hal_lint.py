@@ -29,10 +29,7 @@ def is_allowed_path(file_path: Path) -> bool:
         return True
 
     # Allow dms/notifications/firebase.py
-    if parts == ("notifications", "firebase.py"):
-        return True
-
-    return False
+    return parts == ("notifications", "firebase.py")
 
 
 def check_imports(file_path: Path) -> list[str]:
