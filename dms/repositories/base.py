@@ -24,8 +24,10 @@ class BaseRepository(Generic[ModelType]):
         return self.db.get(self.model, pk)
 
     def get_all(self, *, skip: int = 0, limit: int = 100) -> list[ModelType]:
-        """Get multiple records with pagination."""
-        stmt = select(self.model).offset(skip).limit(limit)
+        """Get multiple records with pagination (ordered by PK desc for consistency)."""
+        # Get first column as default ordering key for deterministic pagination
+        pk_col = list(self.model.__table__.primary_key.columns)[0]
+        stmt = select(self.model).order_by(pk_col.desc()).offset(skip).limit(limit)
         return list(self.db.scalars(stmt).all())
 
     def create(self, **kwargs) -> ModelType:  # noqa: ANN003

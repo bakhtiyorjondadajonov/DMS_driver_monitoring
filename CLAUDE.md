@@ -57,7 +57,8 @@ make fmt       # Auto-format code
 | 2.1 | COMPLETE | FastAPI scaffolding (app, status endpoints, event bus, DB) |
 | 2.2 | COMPLETE | WebSocket live telemetry (AI thread → event bus → WS broadcast) |
 | 2.3 | COMPLETE | SQLite persistence (9 tables, repositories, session tracker, DB writer) |
-| 2.4-2.6 | NOT STARTED | REST endpoints, Firebase, auth |
+| 2.4 | COMPLETE | REST endpoints (20 endpoints, services, photo upload) |
+| 2.5-2.6 | NOT STARTED | Firebase push notifications, auth |
 | RG2 | NOT STARTED | Review Gate 2 — verify endpoints + notifications |
 | 3.1-3.6 | NOT STARTED | Web dashboard (Vite + React + TypeScript) |
 | RG3 | NOT STARTED | Review Gate 3 — full user journey + dashboard polish |

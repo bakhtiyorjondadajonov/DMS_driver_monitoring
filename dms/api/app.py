@@ -126,4 +126,13 @@ def create_app() -> FastAPI:
     app.include_router(v1_router)
     app.include_router(ws_router)
 
+    # Static files for photos (user profiles, event thumbnails)
+    from pathlib import Path
+
+    from fastapi.staticfiles import StaticFiles
+
+    photos_dir = Path(__file__).resolve().parent.parent.parent / "data" / "photos"
+    photos_dir.mkdir(parents=True, exist_ok=True)
+    app.mount("/static/photos", StaticFiles(directory=str(photos_dir)), name="photos")
+
     return app
