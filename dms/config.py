@@ -82,6 +82,13 @@ class AnalyticsConfig(BaseModel):
     ema_alpha: float = 0.3
 
 
+class NotificationConfig(BaseModel):
+    enabled: bool = False
+    firebase_credentials_path: str = "firebase-service-account.json"
+    retry_max_attempts: int = 5
+    ttl_seconds: int = 3600
+
+
 class NetworkConfig(BaseModel):
     api_port: int = 8000
     ws_downsample_hz: int = 10
@@ -117,6 +124,7 @@ class DMSSettings(BaseSettings):
     attention: AttentionConfig = AttentionConfig()
     occlusion: OcclusionConfig = OcclusionConfig()
     analytics: AnalyticsConfig = AnalyticsConfig()
+    notification: NotificationConfig = NotificationConfig()
     network: NetworkConfig = NetworkConfig()
     logging: LoggingConfig = LoggingConfig()
 

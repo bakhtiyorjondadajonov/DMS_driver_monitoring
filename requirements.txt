@@ -13,6 +13,7 @@ fastapi[standard]>=0.115
 sqlalchemy>=2.0.30
 alembic>=1.14
 structlog>=24.0
+firebase-admin>=6.5
 
 # Dev tools
 pytest>=7.0

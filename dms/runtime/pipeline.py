@@ -122,6 +122,12 @@ class PipelineRunner:
         liveness_det = LivenessDetector()
         identity_interval = 15
 
+        # Authorization
+        from dms.authorization import AuthorizationEngine, PermitManager
+
+        permit_mgr = PermitManager()
+        auth_engine = AuthorizationEngine(permit_mgr)
+
         # Session tracking
         from dms.runtime.session_tracker import SessionTracker
 
@@ -208,6 +214,39 @@ class PipelineRunner:
                 committed_id = debouncer.committed_identity
                 committed_name = debouncer.committed_name
                 identity_str = committed_name if committed_id else None
+
+                # Authorization — publish auth events for notifications
+                committed_role = None
+                if committed_id:
+                    for u in enrolled_users:
+                        if u.user_id == committed_id:
+                            committed_role = u.role
+                            break
+
+                from dms.identity.schemas import IdentityResult
+
+                id_result = IdentityResult(
+                    occlusion_blocked=occlusion_det.is_occluded,
+                    liveness=liveness_det.is_live,
+                    match=last_match,
+                )
+                auth_evt = auth_engine.update(
+                    id_result,
+                    committed_user_id=committed_id,
+                    committed_user_role=committed_role,
+                    timestamp_s=timestamp_s,
+                    occlusion=occluded,
+                    face_detected=face_detected,
+                )
+                if auth_evt is not None:
+                    self._event_bus.publish("auth_event", {
+                        "state": auth_evt.state.value,
+                        "previous_state": auth_evt.previous_state.value,
+                        "user_id": auth_evt.user_id,
+                        "user_name": committed_name,
+                        "timestamp_ms": auth_evt.timestamp_ms,
+                        "trigger": auth_evt.trigger,
+                    })
 
                 # Session tracking (MUST run before events so session_id is available)
                 session_event = session_tracker.update(face_detected, timestamp_s)

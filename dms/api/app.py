@@ -70,6 +70,30 @@ async def lifespan(app: FastAPI):  # noqa: ANN201
     event_bus.subscribe("minute_aggregation", db_writer.on_event)
     db_writer.start()
 
+    # Push notifications
+    notif_service = None
+    if settings.notification.enabled:
+        from dms.notifications.firebase import FirebaseNotifier
+
+        notifier = FirebaseNotifier(
+            settings.notification.firebase_credentials_path,
+            ttl_seconds=settings.notification.ttl_seconds,
+        )
+    else:
+        from dms.notifications.mock import MockNotifier
+
+        notifier = MockNotifier()
+
+    from dms.notifications.service import NotificationService
+
+    notif_service = NotificationService(
+        notifier, session_factory,
+        max_attempts=settings.notification.retry_max_attempts,
+    )
+    event_bus.subscribe("safety_event", notif_service.on_safety_event)
+    event_bus.subscribe("auth_event", notif_service.on_auth_event)
+    notif_service.start()
+
     # Start broadcast background task
     broadcast_task = asyncio.create_task(manager.start_broadcast_loop())
 
@@ -80,6 +104,7 @@ async def lifespan(app: FastAPI):  # noqa: ANN201
     app.state.engine = engine
     app.state.event_bus = event_bus
     app.state.db_writer = db_writer
+    app.state.notif_service = notif_service
     app.state.pipeline_runner = pipeline_runner
 
     set_start_time()
@@ -89,6 +114,8 @@ async def lifespan(app: FastAPI):  # noqa: ANN201
     # Shutdown
     logger.info("DMS API shutting down...")
     pipeline_runner.stop()
+    if notif_service:
+        notif_service.stop()
     db_writer.stop()
     broadcast_task.cancel()
     with contextlib.suppress(asyncio.CancelledError):

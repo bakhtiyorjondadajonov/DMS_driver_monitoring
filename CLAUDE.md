@@ -58,7 +58,8 @@ make fmt       # Auto-format code
 | 2.2 | COMPLETE | WebSocket live telemetry (AI thread → event bus → WS broadcast) |
 | 2.3 | COMPLETE | SQLite persistence (9 tables, repositories, session tracker, DB writer) |
 | 2.4 | COMPLETE | REST endpoints (20 endpoints, services, photo upload) |
-| 2.5-2.6 | NOT STARTED | Firebase push notifications, auth |
+| 2.5 | COMPLETE | Firebase push notifications (FCM v1, retry queue, mock) |
+| 2.6 | NOT STARTED | Device pairing authentication |
 | RG2 | NOT STARTED | Review Gate 2 — verify endpoints + notifications |
 | 3.1-3.6 | NOT STARTED | Web dashboard (Vite + React + TypeScript) |
 | RG3 | NOT STARTED | Review Gate 3 — full user journey + dashboard polish |
