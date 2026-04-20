@@ -18,7 +18,7 @@ from dms import __version__
 from dms.api.dependencies import set_event_bus, set_session_factory
 from dms.api.exceptions import DMSError, dms_error_handler
 from dms.api.v1.endpoints.status import set_start_time
-from dms.api.v1.router import v1_router
+from dms.api.v1.router import protected_router, v1_router
 from dms.api.ws.hub import ConnectionManager
 from dms.api.ws.live import router as ws_router
 from dms.config import get_settings
@@ -43,6 +43,30 @@ async def lifespan(app: FastAPI):  # noqa: ANN201
     init_db(engine)
     session_factory = create_session_factory(engine)
     set_session_factory(session_factory)
+
+    # Device pairing
+    from dms.repositories.token_repository import TokenRepository
+    from dms.services.pairing_service import PairingService
+
+    pairing_service = PairingService()
+    # Check if first boot (no tokens exist)
+    db = session_factory()
+    try:
+        has_tokens = TokenRepository(db).has_any_tokens()
+    finally:
+        db.close()
+
+    if not has_tokens:
+        code = pairing_service.generate_code()
+        print(f"\n{'='*50}")
+        print(f"  SETUP CODE: {code}")
+        print("  Valid for 10 minutes")
+        print("  Enter this code in the dashboard to pair")
+        print(f"{'='*50}\n")
+    else:
+        logger.info("Device already paired (tokens exist)")
+
+    app.state.pairing_service = pairing_service
 
     # Event bus
     event_bus = EventBus()
@@ -149,8 +173,9 @@ def create_app() -> FastAPI:
     # Exception handlers
     app.add_exception_handler(DMSError, dms_error_handler)
 
-    # Routes
-    app.include_router(v1_router)
+    # Routes — public + protected + websocket
+    app.include_router(v1_router)          # Public: status, setup
+    app.include_router(protected_router)   # Protected: users, permits, etc.
     app.include_router(ws_router)
 
     # Static files for photos (user profiles, event thumbnails)

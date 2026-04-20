@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextlib
+import hashlib
 import logging
 
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
@@ -13,22 +14,55 @@ logger = logging.getLogger(__name__)
 router = APIRouter()
 
 
+def _validate_ws_token(websocket: WebSocket) -> bool:
+    """Validate token from ?token= query param against DB."""
+    token = websocket.query_params.get("token")
+    if not token:
+        return False
+
+    token_hash = hashlib.sha256(token.encode()).hexdigest()
+
+    # Use a fresh DB session for validation
+    app = websocket.app
+    if not hasattr(app.state, "engine"):
+        return False
+
+    from sqlalchemy.orm import Session
+
+    from dms.repositories.token_repository import TokenRepository
+    from dms.storage.database import create_session_factory
+
+    factory = create_session_factory(app.state.engine)
+    db: Session = factory()
+    try:
+        repo = TokenRepository(db)
+        valid = repo.validate_token(token_hash) is not None
+        db.commit()
+        return valid
+    except Exception:
+        db.rollback()
+        return False
+    finally:
+        db.close()
+
+
 @router.websocket("/ws/live")
 async def websocket_live(websocket: WebSocket) -> None:
     """Stream live telemetry to dashboard clients.
 
-    Clients connect and receive JSON telemetry at the configured
-    downsample rate (default 10 Hz). No messages from client expected.
+    Requires token as query param: /ws/live?token=<bearer_token>
     """
+    # Validate token before accepting connection
+    if not _validate_ws_token(websocket):
+        await websocket.close(code=4001, reason="Invalid or missing token")
+        return
+
     app = websocket.app
     manager = app.state.connection_manager
 
     await manager.connect(websocket)
     try:
         while True:
-            # Keep connection alive by waiting for client messages
-            # (client doesn't need to send anything, but we need to
-            # detect disconnection)
             await websocket.receive_text()
     except WebSocketDisconnect:
         pass

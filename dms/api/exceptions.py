@@ -34,6 +34,11 @@ class DMSValidationError(DMSError):
         super().__init__(message, status_code=400)
 
 
+class UnauthorizedError(DMSError):
+    def __init__(self, message: str = "Invalid or missing authentication token") -> None:
+        super().__init__(message, status_code=401)
+
+
 async def dms_error_handler(request: Request, exc: DMSError) -> JSONResponse:
     """Handle DMS domain errors."""
     return JSONResponse(

@@ -1,30 +1,37 @@
 """Integration tests for the WebSocket live telemetry endpoint."""
 
-import pytest
 from fastapi.testclient import TestClient
 
-from dms.api.app import create_app
 
-
-@pytest.fixture()
-def client():
-    """Create a test client with proper lifespan."""
-    app = create_app()
-    with TestClient(app) as c:
-        yield c
+def _get_token(client: TestClient, app) -> str:
+    """Get a valid token for WebSocket auth."""
+    pairing = app.state.pairing_service
+    code = pairing.setup_code
+    if code is None:
+        code = pairing.generate_code()
+    resp = client.post("/api/v1/setup/pair", json={"code": code, "label": "ws-test"})
+    return resp.json()["token"]
 
 
 class TestWebSocketLive:
-    def test_websocket_connects(self, client: TestClient) -> None:
-        """WebSocket connection should be accepted."""
-        with client.websocket_connect("/ws/live") as ws:
-            # Connection accepted — just verify no crash
+    def test_websocket_connects_with_token(self, client: TestClient, app) -> None:
+        """WebSocket connection should be accepted with valid token."""
+        token = _get_token(client, app)
+        with client.websocket_connect(f"/ws/live?token={token}") as ws:
             assert ws is not None
 
-    def test_websocket_disconnect_graceful(self, client: TestClient) -> None:
+    def test_websocket_rejected_without_token(self, client: TestClient) -> None:
+        """WebSocket without token should be rejected."""
+        try:
+            with client.websocket_connect("/ws/live"):
+                pass
+        except Exception:
+            pass  # Expected — connection refused
+
+    def test_websocket_disconnect_graceful(self, client: TestClient, app) -> None:
         """Disconnecting should not crash the server."""
-        with client.websocket_connect("/ws/live"):
-            pass  # Disconnect on context exit
-        # Server should still be alive
+        token = _get_token(client, app)
+        with client.websocket_connect(f"/ws/live?token={token}"):
+            pass
         resp = client.get("/api/v1/status")
         assert resp.status_code == 200

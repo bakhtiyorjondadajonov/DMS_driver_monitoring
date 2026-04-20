@@ -1,17 +1,6 @@
 """Integration tests for the DMS API status endpoints."""
 
-import pytest
 from fastapi.testclient import TestClient
-
-from dms.api.app import create_app
-
-
-@pytest.fixture()
-def client():
-    """Create a test client with proper lifespan management."""
-    app = create_app()
-    with TestClient(app) as c:
-        yield c
 
 
 class TestStatusEndpoint:

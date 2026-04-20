@@ -1,11 +1,14 @@
-"""FastAPI dependency injection for database sessions and event bus."""
+"""FastAPI dependency injection for database sessions, event bus, and auth."""
 
 from __future__ import annotations
 
+import hashlib
 from collections.abc import Generator
 
+from fastapi import Depends, Request
 from sqlalchemy.orm import Session
 
+from dms.api.exceptions import UnauthorizedError
 from dms.runtime.event_bus import EventBus
 
 # These are set by the app lifespan and used by Depends()
@@ -45,3 +48,34 @@ def get_event_bus() -> EventBus:
     if _event_bus is None:
         raise RuntimeError("Event bus not initialized")
     return _event_bus
+
+
+def get_current_token(
+    request: Request,
+    db: Session = Depends(get_db),  # noqa: B008
+) -> str:
+    """Validate Bearer token from Authorization header.
+
+    Returns the token_id if valid.
+    Raises UnauthorizedError if invalid or missing.
+    """
+    auth_header = request.headers.get("Authorization", "")
+
+    if not auth_header.startswith("Bearer "):
+        raise UnauthorizedError("Missing or invalid Authorization header")
+
+    raw_token = auth_header[7:]  # Strip "Bearer "
+    if not raw_token:
+        raise UnauthorizedError("Empty token")
+
+    token_hash = hashlib.sha256(raw_token.encode()).hexdigest()
+
+    from dms.repositories.token_repository import TokenRepository
+
+    repo = TokenRepository(db)
+    token = repo.validate_token(token_hash)
+
+    if token is None:
+        raise UnauthorizedError("Invalid token")
+
+    return token.token_id

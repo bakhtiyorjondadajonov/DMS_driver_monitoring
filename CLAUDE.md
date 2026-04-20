@@ -59,8 +59,8 @@ make fmt       # Auto-format code
 | 2.3 | COMPLETE | SQLite persistence (9 tables, repositories, session tracker, DB writer) |
 | 2.4 | COMPLETE | REST endpoints (20 endpoints, services, photo upload) |
 | 2.5 | COMPLETE | Firebase push notifications (FCM v1, retry queue, mock) |
-| 2.6 | NOT STARTED | Device pairing authentication |
-| RG2 | NOT STARTED | Review Gate 2 — verify endpoints + notifications |
+| 2.6 | COMPLETE | Device pairing authentication (setup code → token) |
+| RG2 | COMPLETE | Review Gate 2 — all checks passed |
 | 3.1-3.6 | NOT STARTED | Web dashboard (Vite + React + TypeScript) |
 | RG3 | NOT STARTED | Review Gate 3 — full user journey + dashboard polish |
 | 4.1-4.4 | NOT STARTED | Full-system integration |
