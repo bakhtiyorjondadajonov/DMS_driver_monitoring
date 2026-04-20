@@ -122,6 +122,11 @@ class PipelineRunner:
         liveness_det = LivenessDetector()
         identity_interval = 15
 
+        # Session tracking
+        from dms.runtime.session_tracker import SessionTracker
+
+        session_tracker = SessionTracker()
+
         pipeline_start = time.monotonic()
         total_frames = 0
 
@@ -204,6 +209,11 @@ class PipelineRunner:
                 committed_name = debouncer.committed_name
                 identity_str = committed_name if committed_id else None
 
+                # Session tracking (MUST run before events so session_id is available)
+                session_event = session_tracker.update(face_detected, timestamp_s)
+                if session_event is not None:
+                    self._event_bus.publish(session_event["event"], session_event)
+
                 # Fatigue
                 safety_state_str: str | None = None
                 safety_event_dict: dict | None = None
@@ -213,6 +223,9 @@ class PipelineRunner:
                     alert_engine.process(event, fatigue_sm.current_state, timestamp_s)
                     if event is not None:
                         safety_event_dict = event.model_dump()
+                        safety_event_dict["_session_id"] = (
+                            session_tracker.current_session_id
+                        )
                         self._event_bus.publish("safety_event", safety_event_dict)
                 else:
                     fatigue_sm.reset()
@@ -251,6 +264,10 @@ class PipelineRunner:
                     rule_engine.evaluate(
                         minute_agg.history, minute_agg.session_duration_minutes,
                     )
+                    # Publish minute aggregation for DB persistence
+                    agg_data = minute_row.model_dump()
+                    agg_data["_session_id"] = session_tracker.current_session_id
+                    self._event_bus.publish("minute_aggregation", agg_data)
 
                 suggestions_list = (
                     [s.model_dump() for s in rule_engine.active_suggestions]
@@ -274,5 +291,21 @@ class PipelineRunner:
                 self._event_bus.publish(
                     "telemetry", telemetry.model_dump(),
                 )
+
+        # Close any active session on shutdown
+        if session_tracker.current_session_id is not None:
+            end_time = time.monotonic() - pipeline_start
+            start = (
+                session_tracker.session_start_time
+                if session_tracker.session_start_time is not None
+                else end_time
+            )
+            duration = end_time - start
+            self._event_bus.publish("session_ended", {
+                "event": "session_ended",
+                "session_id": session_tracker.current_session_id,
+                "ended_at": end_time,
+                "duration_s": duration,
+            })
 
         logger.info("AI pipeline loop ended (total frames: %d)", total_frames)

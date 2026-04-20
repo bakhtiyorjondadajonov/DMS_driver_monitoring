@@ -22,6 +22,7 @@ from dms.api.v1.router import v1_router
 from dms.api.ws.hub import ConnectionManager
 from dms.api.ws.live import router as ws_router
 from dms.config import get_settings
+from dms.runtime.db_writer import DBWriter
 from dms.runtime.event_bus import EventBus
 from dms.runtime.pipeline import PipelineRunner
 from dms.storage.database import create_engine, create_session_factory, init_db
@@ -35,7 +36,9 @@ async def lifespan(app: FastAPI):  # noqa: ANN201
     logger.info("DMS API starting up...")
     settings = get_settings()
 
-    # Database
+    # Database — import models so Base.metadata knows about all tables
+    import dms.storage.models  # noqa: F401
+
     engine = create_engine()
     init_db(engine)
     session_factory = create_session_factory(engine)
@@ -59,6 +62,14 @@ async def lifespan(app: FastAPI):  # noqa: ANN201
 
     event_bus.subscribe("telemetry", _on_telemetry)
 
+    # DB writer — batched event persistence
+    db_writer = DBWriter(session_factory)
+    event_bus.subscribe("session_started", db_writer.on_event)
+    event_bus.subscribe("session_ended", db_writer.on_event)
+    event_bus.subscribe("safety_event", db_writer.on_event)
+    event_bus.subscribe("minute_aggregation", db_writer.on_event)
+    db_writer.start()
+
     # Start broadcast background task
     broadcast_task = asyncio.create_task(manager.start_broadcast_loop())
 
@@ -68,6 +79,7 @@ async def lifespan(app: FastAPI):  # noqa: ANN201
 
     app.state.engine = engine
     app.state.event_bus = event_bus
+    app.state.db_writer = db_writer
     app.state.pipeline_runner = pipeline_runner
 
     set_start_time()
@@ -77,6 +89,7 @@ async def lifespan(app: FastAPI):  # noqa: ANN201
     # Shutdown
     logger.info("DMS API shutting down...")
     pipeline_runner.stop()
+    db_writer.stop()
     broadcast_task.cancel()
     with contextlib.suppress(asyncio.CancelledError):
         await broadcast_task
