@@ -121,6 +121,26 @@ class DBWriter:
                     payload_json=json.dumps(data),
                 ))
 
+        elif event_type == "auth_event":
+            session_id = data.get("_session_id")
+            if not session_id:
+                logger.warning("auth_event dropped: no session_id (state=%s)", data.get("state"))
+            if session_id:
+                state = data.get("state", "unknown")
+                level = (
+                    "critical" if state in ("unknown", "spoof_suspected")
+                    else "info"
+                )
+                db.add(EventModel(
+                    session_id=session_id,
+                    timestamp_ms=data.get("timestamp_ms", 0),
+                    kind="authorization",
+                    event_type=state,
+                    level=level,
+                    payload_json=json.dumps(data),
+                    thumbnail_path=data.get("_thumbnail_path"),
+                ))
+
         elif event_type == "minute_aggregation":
             session_id = data.get("_session_id")
             if session_id:

@@ -35,7 +35,7 @@ class IdentityDebouncer:
         self,
         debounce_duration_s: float = 5.0,
         face_gone_timeout_s: float = 10.0,
-        weakening_timeout_s: float = 10.0,
+        weakening_timeout_s: float = 5.0,
     ) -> None:
         self._debounce_s = debounce_duration_s
         self._face_gone_timeout_s = face_gone_timeout_s
@@ -51,6 +51,7 @@ class IdentityDebouncer:
         self._confidence_buffer: deque[float] = deque(maxlen=10)
         self._low_confidence_since: float | None = None
         self._confidence_status = ConfidenceStatus.NONE
+        self._unknown_streak: int = 0
 
     @property
     def committed_identity(self) -> str | None:
@@ -59,6 +60,11 @@ class IdentityDebouncer:
     @property
     def committed_name(self) -> str | None:
         return self._committed_name
+
+    @property
+    def is_unknown_persistent(self) -> bool:
+        """True if we've seen 3+ consecutive unknown matches with no committed identity."""
+        return self._committed_id is None and self._unknown_streak >= 3
 
     @property
     def confidence_status(self) -> ConfidenceStatus:
@@ -96,13 +102,17 @@ class IdentityDebouncer:
         if self._committed_id is not None:
             self._update_confidence(match, timestamp_s)
 
-        # Unknown match
+        # Unknown match — if no one is committed, track unknown streak
         if match.tier == MatchTier.UNKNOWN:
             self._candidate_id = None
             self._candidate_since = None
+            # If no committed identity, count consecutive unknowns
+            if self._committed_id is None:
+                self._unknown_streak += 1
             return self._committed_id
 
-        # Got a candidate
+        # Got a candidate — reset unknown streak
+        self._unknown_streak = 0
         user_id = match.user_id
 
         if user_id != self._candidate_id:
@@ -167,6 +177,7 @@ class IdentityDebouncer:
         self._confidence_buffer.clear()
         self._low_confidence_since = None
         self._confidence_status = ConfidenceStatus.NONE
+        self._unknown_streak = 0
         logger.info("Identity reset")
 
     def reset(self) -> None:

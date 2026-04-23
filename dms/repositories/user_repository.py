@@ -15,6 +15,11 @@ class UserRepository(BaseRepository[UserModel]):
     def __init__(self, db: Session) -> None:
         super().__init__(UserModel, db)
 
+    def has_any_users(self) -> bool:
+        """Check if at least one user is enrolled."""
+        stmt = select(UserModel).limit(1)
+        return self.db.scalars(stmt).first() is not None
+
     def get_all_users(self) -> list[UserModel]:
         """Get all enrolled users."""
         stmt = select(UserModel).order_by(UserModel.enrolled_at.desc())

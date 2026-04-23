@@ -13,6 +13,7 @@ from sqlalchemy.orm import Session
 
 from dms.api.exceptions import DMSValidationError, NotFoundError
 from dms.repositories.user_repository import UserRepository
+from dms.runtime.event_bus import EventBus
 from dms.storage.models.event import EventModel
 
 logger = logging.getLogger(__name__)
@@ -23,8 +24,9 @@ _PHOTOS_DIR = Path(__file__).resolve().parent.parent.parent / "data" / "photos"
 class AlertService:
     """Handles alert listing and owner classification responses."""
 
-    def __init__(self, db: Session) -> None:
+    def __init__(self, db: Session, event_bus: EventBus | None = None) -> None:
         self._db = db
+        self._event_bus = event_bus
 
     def list_alerts(self, limit: int = 50) -> list[dict]:
         """List recent alerts (auth + safety events)."""
@@ -80,26 +82,42 @@ class AlertService:
                 auto_enrolled=1,
             )
 
-            # Copy thumbnail to user's photo directory (proper path for StaticFiles)
-            if event.thumbnail_path and Path(event.thumbnail_path).is_file():
+            # Copy thumbnail to user's photo directory
+            thumb_abs = _PHOTOS_DIR / event.thumbnail_path if event.thumbnail_path else None
+            embedding_count = 0
+            if thumb_abs and thumb_abs.is_file():
                 user_dir = _PHOTOS_DIR / "users" / user_id
                 user_dir.mkdir(parents=True, exist_ok=True)
                 dest = user_dir / "profile.jpg"
-                shutil.copy2(event.thumbnail_path, dest)
+                shutil.copy2(thumb_abs, dest)
                 relative_path = f"users/{user_id}/profile.jpg"
                 repo.update_photo(user_id, relative_path)
 
-                # Compute embedding from thumbnail so user is recognizable
+                # Compute embedding so user is recognizable
                 from dms.services.user_service import _compute_embedding
 
-                emb_bytes = _compute_embedding(str(dest))
+                emb_bytes = _compute_embedding(str(dest.resolve()))
                 if emb_bytes is not None:
                     repo.add_embedding(user_id, emb_bytes, now)
+                    embedding_count = 1
+                    logger.info("Embedding computed for %s from alert thumbnail", name)
+                else:
+                    logger.warning("No face detected in thumbnail for %s", name)
+            else:
+                logger.warning("No thumbnail available for alert %d", event_id)
 
             enrolled_user_id = user_id
-            logger.info("Enrolled %s as %s from alert %d", name, role, event_id)
+            logger.info("Enrolled %s as %s from alert %d (embeddings=%d)",
+                        name, role, event_id, embedding_count)
 
-        # Mark event as classified (prevent re-classification)
+            # Notify pipeline to reload enrolled users
+            if self._event_bus is not None and embedding_count > 0:
+                self._event_bus.publish("user_enrolled", {
+                    "user_id": user_id,
+                    "name": name,
+                })
+
+        # Mark event as classified
         event.classified_action = action
         self._db.flush()
 

@@ -7,6 +7,7 @@ from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
 from dms.api.dependencies import get_db
+from dms.repositories.user_repository import UserRepository
 
 router = APIRouter(prefix="/setup", tags=["Setup"])
 
@@ -40,12 +41,18 @@ async def pair_device(
     return PairResponse(**result)
 
 
-@router.get("/status", summary="Check pairing status")
-async def pairing_status(request: Request):
-    """Check if a setup code is available (for dashboard pairing screen)."""
+@router.get("/status", summary="Check setup status")
+async def setup_status(request: Request, db: Session = Depends(get_db)):
+    """Check pairing, enrollment, and pipeline status."""
     pairing_service = request.app.state.pairing_service
     code = pairing_service.setup_code
+    pipeline_runner = request.app.state.pipeline_runner
+    has_users = UserRepository(db).has_any_users()
+    pairing_required = code is not None
     return {
-        "pairing_required": code is not None,
+        "pairing_required": pairing_required,
         "code_available": code is not None,
+        "has_enrolled_users": has_users,
+        "pipeline_running": pipeline_runner.is_running,
+        "onboarding_complete": (not pairing_required) and has_users,
     }

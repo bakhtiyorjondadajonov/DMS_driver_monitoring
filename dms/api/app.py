@@ -49,10 +49,13 @@ async def lifespan(app: FastAPI):  # noqa: ANN201
     from dms.services.pairing_service import PairingService
 
     pairing_service = PairingService()
-    # Check if first boot (no tokens exist)
+    # Check if first boot (no tokens / no users)
+    from dms.repositories.user_repository import UserRepository
+
     db = session_factory()
     try:
         has_tokens = TokenRepository(db).has_any_tokens()
+        has_users = UserRepository(db).has_any_users()
     finally:
         db.close()
 
@@ -91,6 +94,7 @@ async def lifespan(app: FastAPI):  # noqa: ANN201
     event_bus.subscribe("session_started", db_writer.on_event)
     event_bus.subscribe("session_ended", db_writer.on_event)
     event_bus.subscribe("safety_event", db_writer.on_event)
+    event_bus.subscribe("auth_event", db_writer.on_event)
     event_bus.subscribe("minute_aggregation", db_writer.on_event)
     db_writer.start()
 
@@ -121,9 +125,31 @@ async def lifespan(app: FastAPI):  # noqa: ANN201
     # Start broadcast background task
     broadcast_task = asyncio.create_task(manager.start_broadcast_loop())
 
-    # Start AI pipeline
-    pipeline_runner = PipelineRunner(event_bus)
-    pipeline_runner.start()
+    # Start AI pipeline — only if device is paired and has enrolled users
+    import os
+
+    show_preview = os.environ.get("DMS_SHOW_PREVIEW", "") == "1"
+    pipeline_runner = PipelineRunner(event_bus, show_preview=show_preview)
+    if has_tokens and has_users:
+        pipeline_runner.start()
+        logger.info("Pipeline auto-started (paired + users enrolled)")
+    else:
+        logger.info("Pipeline deferred (paired=%s, users=%s)", has_tokens, has_users)
+
+    # Auto-start pipeline when first user enrolls
+    def _on_user_enrolled(event_type: str, data: dict) -> None:  # noqa: ARG001
+        if not pipeline_runner.is_running:
+            logger.info("First user enrolled — starting AI pipeline")
+            pipeline_runner.start()
+
+    # Stop pipeline when all users are deleted
+    def _on_all_users_deleted(event_type: str, data: dict) -> None:  # noqa: ARG001
+        if pipeline_runner.is_running:
+            logger.info("All users deleted — stopping AI pipeline")
+            pipeline_runner.stop()
+
+    event_bus.subscribe("user_enrolled", _on_user_enrolled)
+    event_bus.subscribe("all_users_deleted", _on_all_users_deleted)
 
     app.state.engine = engine
     app.state.event_bus = event_bus

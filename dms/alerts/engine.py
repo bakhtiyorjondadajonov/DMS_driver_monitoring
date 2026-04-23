@@ -94,6 +94,8 @@ class AlertEngine:
         if last_end is not None:
             elapsed = timestamp_s - last_end
             if elapsed < self._cooldown_s:
+                # Still track the new level so repeat uses the correct sound
+                self._active_level = alert_level
                 return AlertEvent(
                     safety_state=event.state,
                     alert_level=alert_level,

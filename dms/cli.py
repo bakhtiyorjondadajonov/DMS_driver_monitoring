@@ -730,6 +730,83 @@ def _draw_state_overlay(  # noqa: ANN001
     )
 
 
+def _run_preview_loop(app, server) -> None:  # noqa: ANN001
+    """Run OpenCV preview window on the main thread (macOS requirement).
+
+    Reads annotated frames from the pipeline's preview_queue and displays them.
+    Press 'q' to close the preview (server keeps running).
+    Press Ctrl+C to stop everything.
+    """
+    import queue
+    import time
+
+    import cv2
+
+    try:
+        # Wait for the pipeline_runner to be available on app.state
+        # (it's set during lifespan startup)
+        for _ in range(100):
+            runner = getattr(app.state, "pipeline_runner", None)
+            if runner is not None and runner.preview_queue is not None:
+                break
+            time.sleep(0.1)
+        else:
+            print("Preview: pipeline not available, running without preview.")
+            # Just block until server stops
+            while server.started:
+                time.sleep(0.5)
+            return
+
+        preview_q: queue.Queue = runner.preview_queue
+        print("Preview: waiting for pipeline to start...")
+
+        while server.started:
+            try:
+                frame = preview_q.get(timeout=0.5)
+            except queue.Empty:
+                # Show a waiting screen if pipeline not yet running
+                if not runner.is_running:
+                    import numpy as np
+
+                    blank = np.zeros((480, 640, 3), dtype=np.uint8)
+                    cv2.putText(
+                        blank,
+                        "Waiting for pipeline to start...",
+                        (40, 240),
+                        cv2.FONT_HERSHEY_SIMPLEX,
+                        0.7,
+                        (100, 100, 100),
+                        2,
+                    )
+                    cv2.putText(
+                        blank,
+                        "Pair device + enroll a user in the dashboard",
+                        (40, 280),
+                        cv2.FONT_HERSHEY_SIMPLEX,
+                        0.5,
+                        (80, 80, 80),
+                        1,
+                    )
+                    cv2.imshow("DMS Preview", blank)
+                    key = cv2.waitKey(500) & 0xFF
+                    if key == ord("q"):
+                        print("Preview: closed by user")
+                        break
+                continue
+
+            cv2.imshow("DMS Preview", frame)
+            key = cv2.waitKey(1) & 0xFF
+            if key == ord("q"):
+                print("Preview: closed by user (server still running)")
+                break
+
+    except KeyboardInterrupt:
+        print("\nShutting down...")
+        server.should_exit = True
+    finally:
+        cv2.destroyAllWindows()
+
+
 def main() -> None:
     """DMS CLI entry point."""
     parser = argparse.ArgumentParser(
@@ -757,6 +834,10 @@ def main() -> None:
     serve_parser = subparsers.add_parser("serve", help="Start the API server")
     serve_parser.add_argument("--port", type=int, default=None, help="Port (default from config)")
     serve_parser.add_argument("--host", type=str, default="0.0.0.0", help="Host to bind")
+    serve_parser.add_argument(
+        "--preview", action="store_true",
+        help="Open a live camera preview window showing AI state",
+    )
 
     # Test command
     test_parser = subparsers.add_parser("test", help="Test camera HAL")
@@ -777,17 +858,37 @@ def main() -> None:
         sys.exit(0)
 
     if args.command == "serve":
+        import os
+
         import uvicorn
 
         from dms.api.app import create_app
         from dms.config import get_settings
+
+        if args.preview:
+            os.environ["DMS_SHOW_PREVIEW"] = "1"
 
         settings = get_settings()
         port = args.port or settings.network.api_port
         app = create_app()
         print(f"Starting DMS API on {args.host}:{port}")
         print(f"Docs: http://localhost:{port}/docs")
-        uvicorn.run(app, host=args.host, port=port, log_level="info")
+
+        if args.preview:
+            print("Preview window: enabled (press 'q' to close preview)")
+            # macOS requires cv2.imshow on the main thread.
+            # Run uvicorn in a background thread, keep main for OpenCV.
+            import threading
+
+            server = uvicorn.Server(
+                uvicorn.Config(app, host=args.host, port=port, log_level="info"),
+            )
+            server_thread = threading.Thread(target=server.run, daemon=True)
+            server_thread.start()
+
+            _run_preview_loop(app, server)
+        else:
+            uvicorn.run(app, host=args.host, port=port, log_level="info")
         return
 
     if args.command == "test":

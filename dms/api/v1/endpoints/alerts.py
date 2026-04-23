@@ -5,15 +5,19 @@ from __future__ import annotations
 from fastapi import APIRouter, Depends, Query
 from sqlalchemy.orm import Session
 
-from dms.api.dependencies import get_db
+from dms.api.dependencies import get_db, get_event_bus
 from dms.api.v1.schemas import AlertClassifyRequest, AlertClassifyResult, EventResponse
+from dms.runtime.event_bus import EventBus
 from dms.services.alert_service import AlertService
 
 router = APIRouter(prefix="/alerts", tags=["Alerts"])
 
 
-def _get_service(db: Session = Depends(get_db)) -> AlertService:
-    return AlertService(db)
+def _get_service(
+    db: Session = Depends(get_db),
+    event_bus: EventBus = Depends(get_event_bus),
+) -> AlertService:
+    return AlertService(db, event_bus=event_bus)
 
 
 @router.get("", response_model=list[EventResponse], summary="List alerts")
